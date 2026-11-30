@@ -12,12 +12,12 @@ class MyLifeApplication : Application() {
     lateinit var container: AppContainer
         private set
 
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        applicationScope.launch {
+        appScope.launch {
             container.repository.ensureDefaultSettings()
         }
     }
