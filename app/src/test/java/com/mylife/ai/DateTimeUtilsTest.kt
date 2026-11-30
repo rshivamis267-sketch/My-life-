@@ -18,6 +18,23 @@ class DateTimeUtilsTest {
     }
 
     @Test
+    fun convert12HourTo24Hour_handlesAmPmAndMidnightNoon() {
+        assertEquals(0, DateTimeUtils.convert12HourTo24Hour(12, isPm = false))
+        assertEquals(7, DateTimeUtils.convert12HourTo24Hour(7, isPm = false))
+        assertEquals(12, DateTimeUtils.convert12HourTo24Hour(12, isPm = true))
+        assertEquals(19, DateTimeUtils.convert12HourTo24Hour(7, isPm = true))
+        assertEquals(23, DateTimeUtils.convert12HourTo24Hour(11, isPm = true))
+    }
+
+    @Test
+    fun to12HourParts_convertsCorrectly() {
+        assertEquals(12 to false, DateTimeUtils.to12HourParts(0))
+        assertEquals(9 to false, DateTimeUtils.to12HourParts(9))
+        assertEquals(12 to true, DateTimeUtils.to12HourParts(12))
+        assertEquals(8 to true, DateTimeUtils.to12HourParts(20))
+    }
+
+    @Test
     fun greetingForHour_returnsExpectedPeriod() {
         assertEquals("Good morning", DateTimeUtils.greetingForHour(7))
         assertEquals("Good afternoon", DateTimeUtils.greetingForHour(14))
