@@ -1,5 +1,10 @@
 package com.mylife.ai.ui.screens.home
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -57,12 +62,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mylife.ai.domain.model.DailyProgressSummary
 import com.mylife.ai.domain.model.EnrichedSessionItem
+import com.mylife.ai.domain.model.FocusState
 import com.mylife.ai.domain.model.SessionStatus
+import com.mylife.ai.focus.FocusModeActivity
+import com.mylife.ai.focus.FocusTimerService
 import com.mylife.ai.ui.components.AmoledCard
 import com.mylife.ai.ui.components.EmptyStateCard
 import com.mylife.ai.ui.components.MetricTile
@@ -83,6 +93,14 @@ import com.mylife.ai.ui.theme.TextSecondary
 import com.mylife.ai.utils.DateTimeUtils
 import kotlinx.coroutines.delay
 
+private data class PendingFocusLaunch(
+    val title: String,
+    val objective: String,
+    val durationMinutes: Int,
+    val studySessionId: Long?,
+    val pinScreen: Boolean
+)
+
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
@@ -90,24 +108,72 @@ fun HomeScreen(
     onNavigateToTab: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val dashboard = state.dashboard
     val settings = state.settings
 
     var showAddSessionDialog by remember { mutableStateOf(false) }
     var showAddTopicDialog by remember { mutableStateOf(false) }
+    var topicDialogDefaultRevOffset by remember { mutableStateOf<Int?>(0) }
     var showRevisionQueueDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
-    var showFocusDialog by remember { mutableStateOf(false) }
+    var showFocusSetupDialog by remember { mutableStateOf(false) }
     var selectedSessionId by remember { mutableStateOf<Long?>(null) }
+    var pendingFocusLaunch by remember { mutableStateOf<PendingFocusLaunch?>(null) }
+
+    fun executeFocusLaunch(request: PendingFocusLaunch) {
+        viewModel.startFocus(
+            title = request.title,
+            objective = request.objective,
+            durationMinutes = request.durationMinutes,
+            studySessionId = request.studySessionId,
+            onStarted = {
+                FocusTimerService.start(context)
+                FocusModeActivity.launch(context, pinScreen = request.pinScreen)
+            }
+        )
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        pendingFocusLaunch?.let { req ->
+            pendingFocusLaunch = null
+            executeFocusLaunch(req)
+        }
+    }
+
+    fun startFocusWithPermissionCheck(request: PendingFocusLaunch) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                pendingFocusLaunch = request
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        executeFocusLaunch(request)
+    }
+
+    fun openFocusOrSetup() {
+        if (dashboard.activeFocus != null) {
+            FocusTimerService.start(context)
+            FocusModeActivity.launch(context, pinScreen = false)
+        } else {
+            showFocusSetupDialog = true
+        }
+    }
 
     val selectedSession = remember(selectedSessionId, dashboard.todaySessions) {
         dashboard.todaySessions.firstOrNull { it.id == selectedSessionId }
     }
 
-    // Tick every second only when an active study or focus timer is running
     val needsLiveClock = dashboard.activeSession?.status == SessionStatus.RUNNING ||
-        dashboard.activeFocus != null
+        dashboard.activeFocus?.status == FocusState.ACTIVE
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(needsLiveClock) {
         if (needsLiveClock) {
@@ -184,17 +250,24 @@ fun HomeScreen(
             }
         }
 
-        // ACTIVE FOCUS BANNER (IF FOCUS MODE RUNNING)
+        // ACTIVE FOCUS BANNER (TAP TO RE-OPEN FULL-SCREEN FOCUS MODE)
         if (dashboard.activeFocus != null) {
             item {
                 val focus = dashboard.activeFocus
-                val elapsed = focus.activeDurationSeconds +
-                    ((nowMillis - focus.startedAtMillis).coerceAtLeast(0L) / 1000L)
+                val runningDelta = if (focus.status == FocusState.ACTIVE) {
+                    ((nowMillis - focus.startedAtMillis).coerceAtLeast(0L)) / 1000L
+                } else {
+                    0L
+                }
+                val elapsed = focus.activeDurationSeconds + runningDelta
                 val remaining = (focus.plannedDurationSeconds - elapsed).coerceAtLeast(0L)
                 AmoledCard(
                     containerColor = PurpleContainer,
                     borderColor = PurpleAccent,
-                    modifier = Modifier.clickable { showFocusDialog = true }
+                    modifier = Modifier.clickable {
+                        FocusTimerService.start(context)
+                        FocusModeActivity.launch(context, pinScreen = false)
+                    }
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -203,7 +276,7 @@ fun HomeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "FOCUS MODE ACTIVE",
+                                text = "FOCUS MODE ${if (focus.status == FocusState.PAUSED) "PAUSED" else "ACTIVE"}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = PurpleAccent
                             )
@@ -218,13 +291,13 @@ fun HomeScreen(
                                 color = TextSecondary
                             )
                         }
-                        StatusPill(text = "Open")
+                        StatusPill(text = "Full Screen")
                     }
                 }
             }
         }
 
-        // 2. DAILY PROGRESS CARD (CIRCULAR PROGRESS RING)
+        // 2. DAILY PROGRESS CARD
         item {
             DailyProgressCard(progress = dashboard.progress)
         }
@@ -239,12 +312,12 @@ fun HomeScreen(
                 onPauseSession = { id -> viewModel.pauseSession(id, onShowMessage) },
                 onResumeSession = { id -> viewModel.resumeSession(id, onShowMessage) },
                 onCompleteSession = { id -> viewModel.completeSession(id, null, onShowMessage) },
-                onOpenFocus = { showFocusDialog = true },
+                onOpenFocus = { openFocusOrSetup() },
                 onCreateFirstSchedule = { showAddSessionDialog = true }
             )
         }
 
-        // 7. QUICK ACTIONS (ALL 6 FUNCTIONAL SHORTCUTS)
+        // 7. QUICK ACTIONS (ALL 6 WORKING)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(title = "Quick Actions")
@@ -262,13 +335,16 @@ fun HomeScreen(
                         icon = Icons.Rounded.MenuBook,
                         label = "Add Topic",
                         modifier = Modifier.weight(1f),
-                        onClick = { showAddTopicDialog = true }
+                        onClick = {
+                            topicDialogDefaultRevOffset = 0
+                            showAddTopicDialog = true
+                        }
                     )
                     QuickActionTile(
                         icon = Icons.Rounded.CenterFocusStrong,
                         label = "Focus Mode",
                         modifier = Modifier.weight(1f),
-                        onClick = { showFocusDialog = true }
+                        onClick = { openFocusOrSetup() }
                     )
                 }
                 Row(
@@ -413,7 +489,7 @@ fun HomeScreen(
                 EmptyStateCard(
                     icon = Icons.Rounded.Schedule,
                     title = "Build Your First Study Schedule",
-                    description = "Plan realistic study blocks for today so MYLIFE AI can track actual vs planned hours, guide your focus, and protect your consistency.",
+                    description = "Plan realistic study blocks for today using 12-hour time so MYLIFE AI can track actual vs planned hours and guide your focus.",
                     actionLabel = "Add First Session",
                     onActionClick = { showAddSessionDialog = true }
                 )
@@ -491,14 +567,15 @@ fun HomeScreen(
 
     if (showAddTopicDialog) {
         QuickAddTopicDialog(
+            defaultRevisionOffsetDays = topicDialogDefaultRevOffset,
             onDismiss = { showAddTopicDialog = false },
-            onConfirm = { subject, chapter, topic, scheduleRevision ->
+            onConfirm = { subject, chapter, topic, revisionOffset ->
                 showAddTopicDialog = false
                 viewModel.addQuickTopic(
                     subjectName = subject,
                     chapterName = chapter,
                     topicTitle = topic,
-                    scheduleInitialRevision = scheduleRevision,
+                    revisionDueOffsetDays = revisionOffset,
                     onDone = onShowMessage
                 )
             }
@@ -538,11 +615,16 @@ fun HomeScreen(
                 viewModel.skipSession(selectedSession.id, onShowMessage)
             },
             onStartFocus = {
-                val targetTitle = selectedSession.title
-                val targetDur = selectedSession.plannedDurationMinutes
-                val targetId = selectedSession.id
+                val req = PendingFocusLaunch(
+                    title = selectedSession.title,
+                    objective = selectedSession.subjectName?.let { "Focused study on $it" }
+                        ?: "Deep uninterrupted study",
+                    durationMinutes = selectedSession.plannedDurationMinutes,
+                    studySessionId = selectedSession.id,
+                    pinScreen = true
+                )
                 selectedSessionId = null
-                viewModel.startFocus(targetTitle, targetDur, targetId, onShowMessage)
+                startFocusWithPermissionCheck(req)
             },
             onDelete = {
                 selectedSessionId = null
@@ -554,6 +636,11 @@ fun HomeScreen(
     if (showRevisionQueueDialog) {
         RevisionQueueDialog(
             revisions = dashboard.pendingRevisions,
+            onAddRevisionTopic = {
+                showRevisionQueueDialog = false
+                topicDialogDefaultRevOffset = 0
+                showAddTopicDialog = true
+            },
             onCompleteRevision = { id -> viewModel.completeRevision(id, onShowMessage) },
             onDismiss = { showRevisionQueueDialog = false }
         )
@@ -571,28 +658,25 @@ fun HomeScreen(
         )
     }
 
-    if (showFocusDialog) {
+    if (showFocusSetupDialog) {
         val defaultTitle = dashboard.activeSession?.title
             ?: dashboard.nextSession?.title
             ?: "Deep Study Session"
-        QuickFocusDialog(
-            activeFocus = dashboard.activeFocus,
-            nowMillis = nowMillis,
+        FocusSetupDialog(
             defaultTitle = defaultTitle,
-            onStartFocus = { title, durationMin ->
-                showFocusDialog = false
-                viewModel.startFocus(
-                    title = title,
-                    durationMinutes = durationMin,
-                    studySessionId = dashboard.activeSession?.id,
-                    onDone = onShowMessage
+            onLaunchFocus = { title, objective, durationMin, pinScreen ->
+                showFocusSetupDialog = false
+                startFocusWithPermissionCheck(
+                    PendingFocusLaunch(
+                        title = title,
+                        objective = objective,
+                        durationMinutes = durationMin,
+                        studySessionId = dashboard.activeSession?.id,
+                        pinScreen = pinScreen
+                    )
                 )
             },
-            onEndFocus = { completed ->
-                showFocusDialog = false
-                viewModel.endFocus(completed, onShowMessage)
-            },
-            onDismiss = { showFocusDialog = false }
+            onDismiss = { showFocusSetupDialog = false }
         )
     }
 }
@@ -802,7 +886,7 @@ private fun CurrentOrNextSessionCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Rounded.CenterFocusStrong, contentDescription = null, tint = PurpleAccent)
-                Text("  Open Focus Mode", color = PurpleAccent)
+                Text("  Open Full-Screen Focus Mode", color = PurpleAccent)
             }
         }
     } else if (nextSession != null) {
