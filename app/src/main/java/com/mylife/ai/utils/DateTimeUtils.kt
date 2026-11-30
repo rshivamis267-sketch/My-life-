@@ -15,7 +15,7 @@ object DateTimeUtils {
     private val shortDateFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
     private val timeFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("hh:mm a", Locale.getDefault())
+        DateTimeFormatter.ofPattern("hh:mm a", Locale.US)
 
     fun todayDateKey(): String = LocalDate.now().format(dateKeyFormatter)
 
@@ -23,6 +23,11 @@ object DateTimeUtils {
         LocalDate.now().minusDays(days).format(dateKeyFormatter)
 
     fun formattedTodayDisplay(): String = LocalDate.now().format(displayDateFormatter)
+
+    fun formatShortDate(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis)
+        .atZone(ZoneId.systemDefault())
+        .toLocalDate()
+        .format(shortDateFormatter)
 
     fun startOfTodayMillis(): Long = LocalDate.now()
         .atStartOfDay(ZoneId.systemDefault())
@@ -42,21 +47,31 @@ object DateTimeUtils {
         .toInstant()
         .toEpochMilli()
 
-    fun to24Hour(hour12: Int, isPm: Boolean): Int {
-        val safe12 = hour12.coerceIn(1, 12)
-        return when {
-            !isPm && safe12 == 12 -> 0
-            isPm && safe12 == 12 -> 12
-            isPm -> safe12 + 12
-            else -> safe12
-        }
-    }
-
     fun todayTimeMillis(hour24: Int, minute: Int): Long = LocalDate.now()
         .atTime(hour24.coerceIn(0, 23), minute.coerceIn(0, 59))
         .atZone(ZoneId.systemDefault())
         .toInstant()
         .toEpochMilli()
+
+    fun convert12HourTo24Hour(hour12: Int, isPm: Boolean): Int {
+        val h = hour12.coerceIn(1, 12)
+        return when {
+            !isPm && h == 12 -> 0
+            !isPm -> h
+            isPm && h == 12 -> 12
+            else -> h + 12
+        }
+    }
+
+    fun to12HourParts(hour24: Int): Pair<Int, Boolean> {
+        val h = hour24.coerceIn(0, 23)
+        return when {
+            h == 0 -> 12 to false
+            h in 1..11 -> h to false
+            h == 12 -> 12 to true
+            else -> (h - 12) to true
+        }
+    }
 
     fun greetingForHour(hourOfDay: Int = LocalTime.now().hour): String = when (hourOfDay) {
         in 4..11 -> "Good morning"
@@ -89,12 +104,5 @@ object DateTimeUtils {
             .atZone(ZoneId.systemDefault())
             .toLocalTime()
             .format(timeFormatter)
-    }
-
-    fun formatDateShort(epochMillis: Long): String {
-        return Instant.ofEpochMilli(epochMillis)
-            .atZone(ZoneId.systemDefault())
-            .toLocalDate()
-            .format(shortDateFormatter)
     }
 }
