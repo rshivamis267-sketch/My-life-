@@ -22,8 +22,26 @@ object DateTimeUtils {
 
     fun formattedTodayDisplay(): String = LocalDate.now().format(displayDateFormatter)
 
+    fun startOfTodayMillis(): Long = LocalDate.now()
+        .atStartOfDay(ZoneId.systemDefault())
+        .toInstant()
+        .toEpochMilli()
+
     fun endOfTodayMillis(): Long = LocalDate.now()
         .atTime(LocalTime.MAX)
+        .atZone(ZoneId.systemDefault())
+        .toInstant()
+        .toEpochMilli()
+
+    fun endOfWeekMillis(): Long = LocalDate.now()
+        .plusDays(7)
+        .atTime(LocalTime.MAX)
+        .atZone(ZoneId.systemDefault())
+        .toInstant()
+        .toEpochMilli()
+
+    fun todayTimeMillis(hour: Int, minute: Int): Long = LocalDate.now()
+        .atTime(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
         .atZone(ZoneId.systemDefault())
         .toInstant()
         .toEpochMilli()
@@ -44,6 +62,14 @@ object DateTimeUtils {
             hours > 0 -> "${hours}h"
             else -> "${minutes}m"
         }
+    }
+
+    fun formatDurationSeconds(totalSeconds: Long): String {
+        val safe = totalSeconds.coerceAtLeast(0L)
+        val hours = safe / 3600
+        val minutes = (safe % 3600) / 60
+        val seconds = safe % 60
+        return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
     }
 
     fun formatMillisAsTime(epochMillis: Long): String {
