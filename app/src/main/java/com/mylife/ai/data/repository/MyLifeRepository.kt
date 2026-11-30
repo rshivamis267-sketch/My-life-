@@ -178,7 +178,17 @@ class MyLifeRepository(
                     it.status == SessionStatus.RESCHEDULED
             }
 
-            val activeFocusSummary = tracking.activeFocus?.toSummary()
+            val activeFocusSummary = tracking.activeFocus?.let { focus ->
+                ActiveFocusSummary(
+                    id = focus.id,
+                    title = focus.title,
+                    objective = focus.objective,
+                    plannedDurationSeconds = focus.plannedDurationSeconds,
+                    activeDurationSeconds = focus.activeDurationSeconds,
+                    startedAtMillis = focus.startedAtMillis,
+                    status = focus.status
+                )
+            }
 
             HomeDashboardData(
                 progress = progress,
@@ -196,8 +206,7 @@ class MyLifeRepository(
         }
     }
 
-    fun observeActiveFocusSummary(): Flow<ActiveFocusSummary?> =
-        trackingDao.observeActiveFocusSession().map { it?.toSummary() }
+    fun observeActiveFocusSession(): Flow<FocusSessionEntity?> = trackingDao.observeActiveFocusSession()
 
     fun observeProgressOverview(
         weekStartKey: String = DateTimeUtils.dateKeyDaysAgo(6)
@@ -270,7 +279,7 @@ class MyLifeRepository(
         elasticityType: ElasticityType = ElasticityType.FLEXIBLE
     ): Long {
         val cleanTitle = title.trim()
-        val cleanDuration = durationMinutes.coerceIn(5, 600)
+        val cleanDuration = durationMinutes.coerceIn(5, 480)
         val now = System.currentTimeMillis()
         val subjectId = if (subjectName.isNotBlank()) {
             getOrCreateSubjectId(subjectName.trim())
@@ -299,8 +308,7 @@ class MyLifeRepository(
         subjectName: String,
         chapterName: String,
         topicTitle: String,
-        scheduleInitialRevision: Boolean = true,
-        dueToday: Boolean = true
+        revisionDueOffsetDays: Int? = 0
     ): Long {
         val now = System.currentTimeMillis()
         val subjectId = getOrCreateSubjectId(subjectName.trim().ifBlank { "General Study" })
@@ -328,27 +336,30 @@ class MyLifeRepository(
             )
         )
 
-        val dueMillis = if (dueToday) now else now + 86_400_000L
+        val dueMillis = revisionDueOffsetDays?.let { offsetDays ->
+            now + (offsetDays.coerceAtLeast(0) * 86_400_000L)
+        }
+
         val topicId = studyDao.insertTopic(
             TopicEntity(
                 partId = partId,
                 chapterId = chapterId,
                 subjectId = subjectId,
                 title = topicTitle.trim(),
-                nextRevisionAt = if (scheduleInitialRevision) dueMillis else null,
+                nextRevisionAt = dueMillis,
                 createdAt = now,
                 updatedAt = now
             )
         )
 
-        if (scheduleInitialRevision) {
+        if (dueMillis != null) {
             trackingDao.insertRevisionTask(
                 RevisionTaskEntity(
                     topicId = topicId,
                     subjectId = subjectId,
                     revisionStep = 1,
                     dueAtMillis = dueMillis,
-                    urgencyScore = if (dueToday) 75 else 60,
+                    urgencyScore = if (revisionDueOffsetDays == 0) 80 else 60,
                     createdAt = now,
                     updatedAt = now
                 )
@@ -476,16 +487,16 @@ class MyLifeRepository(
 
     suspend fun startQuickFocus(
         title: String,
+        objective: String = "Deep uninterrupted study",
         durationMinutes: Int,
         studySessionId: Long? = null,
         subjectId: Long? = null,
-        topicId: Long? = null,
-        objective: String = "Deep uninterrupted study"
+        topicId: Long? = null
     ) {
         val existing = trackingDao.getActiveFocusSessionOnce()
         val now = System.currentTimeMillis()
         if (existing != null) {
-            val runningDelta = if (existing.status == FocusState.ACTIVE) {
+            val addedActive = if (existing.status == FocusState.ACTIVE) {
                 ((now - existing.startedAtMillis).coerceAtLeast(0L)) / 1000L
             } else {
                 0L
@@ -493,7 +504,7 @@ class MyLifeRepository(
             trackingDao.updateFocusSession(
                 existing.copy(
                     endedAtMillis = now,
-                    activeDurationSeconds = existing.activeDurationSeconds + runningDelta,
+                    activeDurationSeconds = existing.activeDurationSeconds + addedActive,
                     status = FocusState.EXITED_EARLY,
                     exitReason = "Replaced by new focus session",
                     updatedAt = now
@@ -521,10 +532,11 @@ class MyLifeRepository(
         val active = trackingDao.getActiveFocusSessionOnce() ?: return
         if (active.status != FocusState.ACTIVE) return
         val now = System.currentTimeMillis()
-        val elapsedSec = ((now - active.startedAtMillis).coerceAtLeast(0L)) / 1000L
+        val deltaSec = ((now - active.startedAtMillis).coerceAtLeast(0L)) / 1000L
         trackingDao.updateFocusSession(
             active.copy(
-                activeDurationSeconds = active.activeDurationSeconds + elapsedSec,
+                activeDurationSeconds = active.activeDurationSeconds + deltaSec,
+                startedAtMillis = now,
                 status = FocusState.PAUSED,
                 updatedAt = now
             )
@@ -532,14 +544,14 @@ class MyLifeRepository(
     }
 
     suspend fun resumeActiveFocus() {
-        val paused = trackingDao.getActiveFocusSessionOnce() ?: return
-        if (paused.status != FocusState.PAUSED) return
+        val active = trackingDao.getActiveFocusSessionOnce() ?: return
+        if (active.status != FocusState.PAUSED) return
         val now = System.currentTimeMillis()
-        val pausedDelta = ((now - paused.updatedAt).coerceAtLeast(0L)) / 1000L
+        val pausedDeltaSec = ((now - active.startedAtMillis).coerceAtLeast(0L)) / 1000L
         trackingDao.updateFocusSession(
-            paused.copy(
+            active.copy(
+                pausedDurationSeconds = active.pausedDurationSeconds + pausedDeltaSec,
                 startedAtMillis = now,
-                pausedDurationSeconds = paused.pausedDurationSeconds + pausedDelta,
                 status = FocusState.ACTIVE,
                 updatedAt = now
             )
@@ -549,7 +561,12 @@ class MyLifeRepository(
     suspend fun endActiveFocus(completed: Boolean, reason: String = "User ended session") {
         val active = trackingDao.getActiveFocusSessionOnce() ?: return
         val now = System.currentTimeMillis()
-        val runningDelta = if (active.status == FocusState.ACTIVE) {
+        val activeBonus = if (active.status == FocusState.ACTIVE) {
+            ((now - active.startedAtMillis).coerceAtLeast(0L)) / 1000L
+        } else {
+            0L
+        }
+        val pausedBonus = if (active.status == FocusState.PAUSED) {
             ((now - active.startedAtMillis).coerceAtLeast(0L)) / 1000L
         } else {
             0L
@@ -557,7 +574,8 @@ class MyLifeRepository(
         trackingDao.updateFocusSession(
             active.copy(
                 endedAtMillis = now,
-                activeDurationSeconds = active.activeDurationSeconds + runningDelta,
+                activeDurationSeconds = active.activeDurationSeconds + activeBonus,
+                pausedDurationSeconds = active.pausedDurationSeconds + pausedBonus,
                 status = if (completed) FocusState.COMPLETED else FocusState.EXITED_EARLY,
                 exitReason = reason,
                 updatedAt = now
@@ -607,16 +625,6 @@ class MyLifeRepository(
             )
         )
     }
-
-    private fun FocusSessionEntity.toSummary(): ActiveFocusSummary = ActiveFocusSummary(
-        id = id,
-        title = title,
-        objective = objective,
-        plannedDurationSeconds = plannedDurationSeconds,
-        activeDurationSeconds = activeDurationSeconds,
-        startedAtMillis = startedAtMillis,
-        status = status
-    )
 
     private data class SessionSummary(
         val plannedMinutes: Int,
