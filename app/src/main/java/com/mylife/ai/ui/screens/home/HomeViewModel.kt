@@ -60,7 +60,7 @@ class HomeViewModel(
                 taskType = taskType,
                 elasticityType = elasticityType
             )
-            onDone("Study session \"$title\" added to today's schedule.")
+            onDone("Session \"$title\" added to today's schedule.")
         }
     }
 
@@ -68,8 +68,7 @@ class HomeViewModel(
         subjectName: String,
         chapterName: String,
         topicTitle: String,
-        scheduleInitialRevision: Boolean,
-        dueToday: Boolean,
+        revisionDueOffsetDays: Int?,
         onDone: (String) -> Unit
     ) {
         viewModelScope.launch {
@@ -77,15 +76,15 @@ class HomeViewModel(
                 subjectName = subjectName,
                 chapterName = chapterName,
                 topicTitle = topicTitle,
-                scheduleInitialRevision = scheduleInitialRevision,
-                dueToday = dueToday
+                revisionDueOffsetDays = revisionDueOffsetDays
             )
-            val revText = when {
-                !scheduleInitialRevision -> ""
-                dueToday -> " (added to Due Today revisions)"
-                else -> " (scheduled for tomorrow's revision)"
+            val revLabel = when (revisionDueOffsetDays) {
+                0 -> " (Revision Due Today)"
+                1 -> " (Revision Tomorrow)"
+                null -> ""
+                else -> " (Revision in ${revisionDueOffsetDays}d)"
             }
-            onDone("Topic \"$topicTitle\" saved$revText.")
+            onDone("Topic \"$topicTitle\" saved$revLabel.")
         }
     }
 
@@ -130,4 +129,63 @@ class HomeViewModel(
         }
     }
 
-    fun skipSession(sessionId: Long, onDone: (String) ->
+    fun skipSession(sessionId: Long, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            repository.skipSession(sessionId)
+            onDone("Session marked skipped.")
+        }
+    }
+
+    fun deleteSession(sessionId: Long, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            repository.deleteSession(sessionId)
+            onDone("Session deleted.")
+        }
+    }
+
+    fun completeRevision(revisionId: Long, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            repository.completeRevision(revisionId)
+            onDone("Revision marked completed.")
+        }
+    }
+
+    fun startFocus(
+        title: String,
+        objective: String = "Deep uninterrupted study",
+        durationMinutes: Int,
+        studySessionId: Long? = null,
+        onStarted: () -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.startQuickFocus(
+                title = title,
+                objective = objective,
+                durationMinutes = durationMinutes,
+                studySessionId = studySessionId
+            )
+            onStarted()
+        }
+    }
+
+    fun endFocus(completed: Boolean, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            repository.endActiveFocus(
+                completed = completed,
+                reason = if (completed) "Completed focus goal" else "Ended from Home dashboard"
+            )
+            onDone(if (completed) "Focus session completed." else "Focus session ended.")
+        }
+    }
+
+    fun rescueMyDay(onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            val rescuedCount = repository.rescueMissedSessionsToday()
+            if (rescuedCount > 0) {
+                onDone("Rescued $rescuedCount overdue flexible session(s) into upcoming slots.")
+            } else {
+                onDone("No overdue flexible sessions found today. Your schedule is on track.")
+            }
+        }
+    }
+}
