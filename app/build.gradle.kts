@@ -15,8 +15,8 @@ android {
         applicationId = "com.mylife.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-phase1"
+        versionCode = 2
+        versionName = "0.2.1-focus-update"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -69,6 +69,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
     implementation("androidx.activity:activity-compose:1.10.1")
+
+    // Biometric / Device Credential Unlock for Focus Mode
+    implementation("androidx.biometric:biometric:1.1.0")
 
     // Jetpack Compose (Material 3)
     implementation(platform("androidx.compose:compose-bom:2025.05.00"))
