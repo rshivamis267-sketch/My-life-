@@ -1,5 +1,6 @@
 package com.mylife.ai.ui.navigation
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
@@ -69,7 +70,7 @@ fun MyLifeApp(container: AppContainer) {
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             if (showBottomBar) {
-                androidx.compose.foundation.layout.Column {
+                Column {
                     HorizontalDivider(thickness = 1.dp, color = SurfaceBorder)
                     NavigationBar(
                         containerColor = SurfacePrimary,
@@ -138,7 +139,8 @@ fun MyLifeApp(container: AppContainer) {
                             launchSingleTop = true
                             restoreState = true
                         }
-                    }
+                    },
+                    onShowMessage = showMessage
                 )
             }
 
