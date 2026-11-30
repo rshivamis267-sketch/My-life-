@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".MyLifeApplication"
@@ -33,12 +33,12 @@
             android:theme="@style/Theme.MyLifeAI" />
 
         <service
-            android:name=".focus.FocusModeService"
+            android:name=".focus.FocusTimerService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Active MYLIFE AI Focus Mode timer and lock-screen live progress" />
+                android:value="Active study focus session timer and lock-screen status" />
         </service>
 
     </application>
