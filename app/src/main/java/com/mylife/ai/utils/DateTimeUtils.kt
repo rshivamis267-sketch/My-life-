@@ -12,6 +12,8 @@ object DateTimeUtils {
     private val dateKeyFormatter: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
     private val displayDateFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.getDefault())
+    private val shortDateFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
     private val timeFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("hh:mm a", Locale.getDefault())
 
@@ -40,8 +42,18 @@ object DateTimeUtils {
         .toInstant()
         .toEpochMilli()
 
-    fun todayTimeMillis(hour: Int, minute: Int): Long = LocalDate.now()
-        .atTime(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+    fun to24Hour(hour12: Int, isPm: Boolean): Int {
+        val safe12 = hour12.coerceIn(1, 12)
+        return when {
+            !isPm && safe12 == 12 -> 0
+            isPm && safe12 == 12 -> 12
+            isPm -> safe12 + 12
+            else -> safe12
+        }
+    }
+
+    fun todayTimeMillis(hour24: Int, minute: Int): Long = LocalDate.now()
+        .atTime(hour24.coerceIn(0, 23), minute.coerceIn(0, 59))
         .atZone(ZoneId.systemDefault())
         .toInstant()
         .toEpochMilli()
@@ -77,5 +89,12 @@ object DateTimeUtils {
             .atZone(ZoneId.systemDefault())
             .toLocalTime()
             .format(timeFormatter)
+    }
+
+    fun formatDateShort(epochMillis: Long): String {
+        return Instant.ofEpochMilli(epochMillis)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDate()
+            .format(shortDateFormatter)
     }
 }
