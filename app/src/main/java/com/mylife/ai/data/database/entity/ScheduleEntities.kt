@@ -55,6 +55,7 @@ data class StudySessionEntity(
     val actualStartMillis: Long? = null,
     val actualEndMillis: Long? = null,
     val actualDurationMinutes: Int = 0,
+    val actualDurationSeconds: Long = 0L,
     val status: SessionStatus = SessionStatus.UPCOMING,
     val isHybridMode: Boolean = false,
     val notes: String = "",
