@@ -33,6 +33,8 @@ import com.mylife.ai.ui.screens.mentor.AiMentorScreen
 import com.mylife.ai.ui.screens.mentor.AiMentorViewModel
 import com.mylife.ai.ui.screens.progress.ProgressScreen
 import com.mylife.ai.ui.screens.progress.ProgressViewModel
+import com.mylife.ai.ui.screens.revision.RevisionScreen
+import com.mylife.ai.ui.screens.revision.RevisionViewModel
 import com.mylife.ai.ui.screens.settings.SettingsScreen
 import com.mylife.ai.ui.screens.settings.SettingsViewModel
 import com.mylife.ai.ui.screens.study.StudyScreen
@@ -132,6 +134,7 @@ fun MyLifeApp(container: AppContainer) {
                 HomeScreen(
                     viewModel = vm,
                     onOpenSettings = { navController.navigate(AppRoutes.SETTINGS) },
+                    onOpenRevisions = { navController.navigate(AppRoutes.REVISIONS) },
                     onNavigateToTab = { route ->
                         navController.navigate(route) {
                             popUpTo(navController.graph.findStartDestination().id) {
@@ -177,6 +180,15 @@ fun MyLifeApp(container: AppContainer) {
                 ProgressScreen(
                     viewModel = vm,
                     onOpenSettings = { navController.navigate(AppRoutes.SETTINGS) }
+                )
+            }
+
+            composable(AppRoutes.REVISIONS) {
+                val vm: RevisionViewModel = viewModel(factory = viewModelFactory)
+                RevisionScreen(
+                    viewModel = vm,
+                    onNavigateBack = { navController.popBackStack() },
+                    onShowMessage = showMessage
                 )
             }
 
