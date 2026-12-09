@@ -6,24 +6,37 @@ import com.mylife.ai.data.database.dao.StudyDao
 import com.mylife.ai.data.database.dao.TrackingDao
 import com.mylife.ai.data.database.entity.ChapterEntity
 import com.mylife.ai.data.database.entity.FocusSessionEntity
+import com.mylife.ai.data.database.entity.MistakeLogEntity
 import com.mylife.ai.data.database.entity.RevisionTaskEntity
+import com.mylife.ai.data.database.entity.StudyNoteEntity
 import com.mylife.ai.data.database.entity.StudyPartEntity
 import com.mylife.ai.data.database.entity.StudySessionEntity
 import com.mylife.ai.data.database.entity.SubjectEntity
 import com.mylife.ai.data.database.entity.TopicEntity
 import com.mylife.ai.data.database.entity.UserSettingsEntity
 import com.mylife.ai.domain.model.ActiveFocusSummary
+import com.mylife.ai.domain.model.ChapterStatsItem
 import com.mylife.ai.domain.model.ElasticityType
 import com.mylife.ai.domain.model.EnrichedRevisionItem
 import com.mylife.ai.domain.model.EnrichedSessionItem
 import com.mylife.ai.domain.model.FocusState
 import com.mylife.ai.domain.model.HomeDashboardData
 import com.mylife.ai.domain.model.HomeOverview
+import com.mylife.ai.domain.model.MistakeLogItem
+import com.mylife.ai.domain.model.MistakeType
+import com.mylife.ai.domain.model.NoteCategory
+import com.mylife.ai.domain.model.PartStatsItem
 import com.mylife.ai.domain.model.ProgressOverview
 import com.mylife.ai.domain.model.RecallRating
 import com.mylife.ai.domain.model.SessionStatus
+import com.mylife.ai.domain.model.StudyNoteItem
+import com.mylife.ai.domain.model.StudyVaultData
+import com.mylife.ai.domain.model.SubjectStatsItem
 import com.mylife.ai.domain.model.TaskType
+import com.mylife.ai.domain.model.TopicItemModel
+import com.mylife.ai.domain.model.TopicRevisionHistoryItem
 import com.mylife.ai.domain.usecase.HomeDashboardEngine
+import com.mylife.ai.domain.usecase.StudyMasteryEngine
 import com.mylife.ai.utils.DateTimeUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -210,6 +223,622 @@ class MyLifeRepository(
             )
         }
     }
+
+    // --- PHASE 3: COMPLETE STUDY VAULT FLOW ---
+
+    fun observeStudyVaultData(): Flow<StudyVaultData> {
+        val hierarchyFlow = combine(
+            studyDao.observeSubjects(),
+            studyDao.observeChapters(),
+            studyDao.observeStudyParts(),
+            studyDao.observeTopics()
+        ) { subjects, chapters, parts, topics ->
+            HierarchySnapshot(subjects, chapters, parts, topics)
+        }
+
+        val extrasFlow = combine(
+            studyDao.observeAllNotes(),
+            studyDao.observeAllMistakes(),
+            trackingDao.observeAllRevisions(),
+            sessionDao.observeAllSessions()
+        ) { notes, mistakes, revisions, sessions ->
+            VaultExtrasSnapshot(notes, mistakes, revisions, sessions)
+        }
+
+        return combine(hierarchyFlow, extrasFlow) { hierarchy, extras ->
+            val subjectsById = hierarchy.subjects.associateBy { it.id }
+            val chaptersById = hierarchy.chapters.associateBy { it.id }
+            val partsById = hierarchy.parts.associateBy { it.id }
+            val topicsById = hierarchy.topics.associateBy { it.id }
+
+            val notesByTopic = extras.notes.groupBy { it.topicId }
+            val revisionsByTopic = extras.revisions.groupBy { it.topicId }
+
+            val subjectStats = hierarchy.subjects.map { subject ->
+                val subChapters = hierarchy.chapters.filter { it.subjectId == subject.id }
+                val subChapterIds = subChapters.map { it.id }.toSet()
+                val subParts = hierarchy.parts.filter { it.chapterId in subChapterIds }
+                val subTopics = hierarchy.topics.filter { it.subjectId == subject.id }
+                val sessionMinutes = extras.sessions
+                    .filter { it.subjectId == subject.id }
+                    .sumOf { it.actualDurationMinutes }
+                val topicMinutes = subTopics.sumOf { it.totalTimeSpentMinutes }
+                val pendingRevs = extras.revisions.count { it.subjectId == subject.id && !it.isCompleted }
+                val unresolvedMistakes = extras.mistakes.count { it.subjectId == subject.id && !it.isResolved }
+
+                SubjectStatsItem(
+                    id = subject.id,
+                    name = subject.name,
+                    colorHex = subject.colorHex,
+                    examImportance = subject.examImportance,
+                    personalWeakness = subject.personalWeakness,
+                    targetCompletionMillis = subject.targetCompletionMillis,
+                    examTags = subject.examTags,
+                    orderIndex = subject.orderIndex,
+                    totalChapters = subChapters.size,
+                    completedChapters = subChapters.count { it.isCompleted },
+                    totalParts = subParts.size,
+                    totalTopics = subTopics.size,
+                    completedTopics = subTopics.count { it.isCompleted },
+                    actualStudyMinutes = sessionMinutes + topicMinutes,
+                    pendingRevisions = pendingRevs,
+                    unresolvedMistakes = unresolvedMistakes
+                )
+            }
+
+            val chapterStats = hierarchy.chapters.map { chapter ->
+                val chParts = hierarchy.parts.filter { it.chapterId == chapter.id }
+                val chTopics = hierarchy.topics.filter { it.chapterId == chapter.id }
+                ChapterStatsItem(
+                    id = chapter.id,
+                    subjectId = chapter.subjectId,
+                    name = chapter.name,
+                    orderIndex = chapter.orderIndex,
+                    isCompleted = chapter.isCompleted,
+                    totalParts = chParts.size,
+                    totalTopics = chTopics.size,
+                    completedTopics = chTopics.count { it.isCompleted }
+                )
+            }
+
+            val partStats = hierarchy.parts.map { part ->
+                val parentChapter = chaptersById[part.chapterId]
+                val pTopics = hierarchy.topics.filter { it.partId == part.id }
+                PartStatsItem(
+                    id = part.id,
+                    chapterId = part.chapterId,
+                    subjectId = parentChapter?.subjectId ?: 0L,
+                    name = part.name,
+                    orderIndex = part.orderIndex,
+                    isCompleted = part.isCompleted,
+                    totalTopics = pTopics.size,
+                    completedTopics = pTopics.count { it.isCompleted }
+                )
+            }
+
+            val topicItems = hierarchy.topics.map { topic ->
+                val topicRevs = revisionsByTopic[topic.id].orEmpty()
+                val nextDue = topicRevs.firstOrNull { !it.isCompleted }?.dueAtMillis ?: topic.nextRevisionAt
+                TopicItemModel(
+                    id = topic.id,
+                    partId = topic.partId,
+                    chapterId = topic.chapterId,
+                    subjectId = topic.subjectId,
+                    subjectName = subjectsById[topic.subjectId]?.name ?: "Subject",
+                    chapterName = chaptersById[topic.chapterId]?.name ?: "Chapter",
+                    partName = partsById[topic.partId]?.name ?: "Part",
+                    title = topic.title,
+                    understandingScore = topic.understandingScore,
+                    recallScore = topic.recallScore,
+                    practiceScore = topic.practiceScore,
+                    retentionScore = topic.retentionScore,
+                    difficultyLevel = topic.difficultyLevel,
+                    totalTimeSpentMinutes = topic.totalTimeSpentMinutes,
+                    practiceQuestionsSolved = topic.practiceQuestionsSolved,
+                    isCompleted = topic.isCompleted,
+                    lastStudiedAt = topic.lastStudiedAt,
+                    nextRevisionAt = nextDue,
+                    orderIndex = topic.orderIndex,
+                    mastery = StudyMasteryEngine.evaluateTopicMastery(
+                        understanding = topic.understandingScore,
+                        recall = topic.recallScore,
+                        practice = topic.practiceScore,
+                        retention = topic.retentionScore
+                    ),
+                    notesCount = notesByTopic[topic.id]?.size ?: 0,
+                    completedRevisionsCount = topicRevs.count { it.isCompleted },
+                    pendingRevisionsCount = topicRevs.count { !it.isCompleted }
+                )
+            }
+
+            val noteItems = extras.notes.map { note ->
+                StudyNoteItem(
+                    id = note.id,
+                    subjectId = note.subjectId,
+                    chapterId = note.chapterId,
+                    topicId = note.topicId,
+                    topicTitle = topicsById[note.topicId]?.title ?: "Topic",
+                    subjectName = subjectsById[note.subjectId]?.name ?: "Subject",
+                    category = note.category,
+                    title = note.title,
+                    content = note.content,
+                    updatedAt = note.updatedAt
+                )
+            }
+
+            val mistakeItems = extras.mistakes.map { mistake ->
+                MistakeLogItem(
+                    id = mistake.id,
+                    subjectId = mistake.subjectId,
+                    chapterId = mistake.chapterId,
+                    topicId = mistake.topicId,
+                    subjectName = subjectsById[mistake.subjectId]?.name ?: "Subject",
+                    chapterName = mistake.chapterId?.let { chaptersById[it]?.name },
+                    topicTitle = mistake.topicId?.let { topicsById[it]?.title },
+                    mistakeType = mistake.mistakeType,
+                    description = mistake.description,
+                    correctExplanation = mistake.correctExplanation,
+                    repetitionCount = mistake.repetitionCount,
+                    isResolved = mistake.isResolved,
+                    createdAt = mistake.createdAt
+                )
+            }
+
+            val revisionHistoryMap = revisionsByTopic.mapValues { (_, list) ->
+                list.map { rev ->
+                    TopicRevisionHistoryItem(
+                        id = rev.id,
+                        revisionStep = rev.revisionStep,
+                        dueAtMillis = rev.dueAtMillis,
+                        completedAtMillis = rev.completedAtMillis,
+                        isCompleted = rev.isCompleted,
+                        recallRating = rev.recallRating
+                    )
+                }
+            }
+
+            StudyVaultData(
+                subjects = subjectStats,
+                chapters = chapterStats,
+                parts = partStats,
+                topics = topicItems,
+                notes = noteItems,
+                mistakes = mistakeItems,
+                revisionHistoryByTopic = revisionHistoryMap
+            )
+        }
+    }
+
+    // --- PHASE 3: HIERARCHY CRUD, REORDER, LEARNING REVIEW, NOTES & MISTAKE LOG ---
+
+    suspend fun createOrUpdateSubject(
+        id: Long? = null,
+        name: String,
+        colorHex: String,
+        examImportance: Int,
+        personalWeakness: Int,
+        examTags: String,
+        targetCompletionMillis: Long?
+    ): Result<Long> {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return Result.failure(IllegalArgumentException("Subject name cannot be empty."))
+
+        val duplicate = studyDao.findSubjectByName(cleanName)
+        if (duplicate != null && duplicate.id != id) {
+            return Result.failure(IllegalArgumentException("Subject \"$cleanName\" already exists."))
+        }
+
+        val now = System.currentTimeMillis()
+        return if (id == null) {
+            val nextOrder = studyDao.getSubjectsOrdered().size
+            val insertedId = studyDao.insertSubject(
+                SubjectEntity(
+                    name = cleanName,
+                    colorHex = colorHex,
+                    examImportance = examImportance.coerceIn(0, 100),
+                    personalWeakness = personalWeakness.coerceIn(0, 100),
+                    targetCompletionMillis = targetCompletionMillis,
+                    examTags = examTags.trim(),
+                    orderIndex = nextOrder,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            Result.success(insertedId)
+        } else {
+            val existing = studyDao.getSubjectById(id)
+                ?: return Result.failure(IllegalArgumentException("Subject not found."))
+            studyDao.updateSubject(
+                existing.copy(
+                    name = cleanName,
+                    colorHex = colorHex,
+                    examImportance = examImportance.coerceIn(0, 100),
+                    personalWeakness = personalWeakness.coerceIn(0, 100),
+                    targetCompletionMillis = targetCompletionMillis,
+                    examTags = examTags.trim(),
+                    updatedAt = now
+                )
+            )
+            Result.success(id)
+        }
+    }
+
+    suspend fun deleteSubject(subjectId: Long) {
+        val existing = studyDao.getSubjectById(subjectId) ?: return
+        studyDao.deleteSubject(existing)
+    }
+
+    suspend fun reorderSubject(subjectId: Long, moveUp: Boolean) {
+        val list = studyDao.getSubjectsOrdered()
+        val index = list.indexOfFirst { it.id == subjectId }
+        val target = if (moveUp) index - 1 else index + 1
+        if (index < 0 || target !in list.indices) return
+        val mutable = list.toMutableList()
+        val item = mutable.removeAt(index)
+        mutable.add(target, item)
+        val now = System.currentTimeMillis()
+        mutable.forEachIndexed { i, sub ->
+            if (sub.orderIndex != i) {
+                studyDao.updateSubject(sub.copy(orderIndex = i, updatedAt = now))
+            }
+        }
+    }
+
+    suspend fun createOrUpdateChapter(
+        id: Long? = null,
+        subjectId: Long,
+        name: String
+    ): Result<Long> {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return Result.failure(IllegalArgumentException("Chapter name cannot be empty."))
+
+        val duplicate = studyDao.findChapterByName(subjectId, cleanName)
+        if (duplicate != null && duplicate.id != id) {
+            return Result.failure(IllegalArgumentException("Chapter \"$cleanName\" already exists in this subject."))
+        }
+
+        val now = System.currentTimeMillis()
+        return if (id == null) {
+            val nextOrder = studyDao.getChaptersForSubjectOrdered(subjectId).size
+            val insertedId = studyDao.insertChapter(
+                ChapterEntity(
+                    subjectId = subjectId,
+                    name = cleanName,
+                    orderIndex = nextOrder,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            Result.success(insertedId)
+        } else {
+            val existing = studyDao.getChapterById(id)
+                ?: return Result.failure(IllegalArgumentException("Chapter not found."))
+            studyDao.updateChapter(existing.copy(name = cleanName, updatedAt = now))
+            Result.success(id)
+        }
+    }
+
+    suspend fun toggleChapterCompleted(chapterId: Long) {
+        val existing = studyDao.getChapterById(chapterId) ?: return
+        studyDao.updateChapter(
+            existing.copy(
+                isCompleted = !existing.isCompleted,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteChapter(chapterId: Long) {
+        val existing = studyDao.getChapterById(chapterId) ?: return
+        studyDao.deleteChapter(existing)
+    }
+
+    suspend fun reorderChapter(subjectId: Long, chapterId: Long, moveUp: Boolean) {
+        val list = studyDao.getChaptersForSubjectOrdered(subjectId)
+        val index = list.indexOfFirst { it.id == chapterId }
+        val target = if (moveUp) index - 1 else index + 1
+        if (index < 0 || target !in list.indices) return
+        val mutable = list.toMutableList()
+        val item = mutable.removeAt(index)
+        mutable.add(target, item)
+        val now = System.currentTimeMillis()
+        mutable.forEachIndexed { i, ch ->
+            if (ch.orderIndex != i) {
+                studyDao.updateChapter(ch.copy(orderIndex = i, updatedAt = now))
+            }
+        }
+    }
+
+    suspend fun createOrUpdatePart(
+        id: Long? = null,
+        chapterId: Long,
+        name: String
+    ): Result<Long> {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return Result.failure(IllegalArgumentException("Part name cannot be empty."))
+
+        val duplicate = studyDao.findPartByName(chapterId, cleanName)
+        if (duplicate != null && duplicate.id != id) {
+            return Result.failure(IllegalArgumentException("Part \"$cleanName\" already exists in this chapter."))
+        }
+
+        val now = System.currentTimeMillis()
+        return if (id == null) {
+            val nextOrder = studyDao.getPartsForChapterOrdered(chapterId).size
+            val insertedId = studyDao.insertStudyPart(
+                StudyPartEntity(
+                    chapterId = chapterId,
+                    name = cleanName,
+                    orderIndex = nextOrder,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            Result.success(insertedId)
+        } else {
+            val existing = studyDao.getPartById(id)
+                ?: return Result.failure(IllegalArgumentException("Part not found."))
+            studyDao.updateStudyPart(existing.copy(name = cleanName, updatedAt = now))
+            Result.success(id)
+        }
+    }
+
+    suspend fun togglePartCompleted(partId: Long) {
+        val existing = studyDao.getPartById(partId) ?: return
+        studyDao.updateStudyPart(
+            existing.copy(
+                isCompleted = !existing.isCompleted,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deletePart(partId: Long) {
+        val existing = studyDao.getPartById(partId) ?: return
+        studyDao.deleteStudyPart(existing)
+    }
+
+    suspend fun reorderPart(chapterId: Long, partId: Long, moveUp: Boolean) {
+        val list = studyDao.getPartsForChapterOrdered(chapterId)
+        val index = list.indexOfFirst { it.id == partId }
+        val target = if (moveUp) index - 1 else index + 1
+        if (index < 0 || target !in list.indices) return
+        val mutable = list.toMutableList()
+        val item = mutable.removeAt(index)
+        mutable.add(target, item)
+        val now = System.currentTimeMillis()
+        mutable.forEachIndexed { i, part ->
+            if (part.orderIndex != i) {
+                studyDao.updateStudyPart(part.copy(orderIndex = i, updatedAt = now))
+            }
+        }
+    }
+
+    suspend fun createOrUpdateTopic(
+        id: Long? = null,
+        subjectId: Long,
+        chapterId: Long,
+        partId: Long,
+        title: String,
+        difficultyLevel: Int = 50
+    ): Result<Long> {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return Result.failure(IllegalArgumentException("Topic title cannot be empty."))
+
+        val duplicate = studyDao.findTopicByTitle(partId, cleanTitle)
+        if (duplicate != null && duplicate.id != id) {
+            return Result.failure(IllegalArgumentException("Topic \"$cleanTitle\" already exists in this part."))
+        }
+
+        val now = System.currentTimeMillis()
+        return if (id == null) {
+            val nextOrder = studyDao.getTopicsForPartOrdered(partId).size
+            val insertedId = studyDao.insertTopic(
+                TopicEntity(
+                    partId = partId,
+                    chapterId = chapterId,
+                    subjectId = subjectId,
+                    title = cleanTitle,
+                    difficultyLevel = difficultyLevel.coerceIn(0, 100),
+                    orderIndex = nextOrder,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            Result.success(insertedId)
+        } else {
+            val existing = studyDao.getTopicById(id)
+                ?: return Result.failure(IllegalArgumentException("Topic not found."))
+            studyDao.updateTopic(
+                existing.copy(
+                    title = cleanTitle,
+                    difficultyLevel = difficultyLevel.coerceIn(0, 100),
+                    updatedAt = now
+                )
+            )
+            Result.success(id)
+        }
+    }
+
+    suspend fun deleteTopic(topicId: Long) {
+        val existing = studyDao.getTopicById(topicId) ?: return
+        studyDao.deleteTopic(existing)
+    }
+
+    suspend fun reorderTopic(partId: Long, topicId: Long, moveUp: Boolean) {
+        val list = studyDao.getTopicsForPartOrdered(partId)
+        val index = list.indexOfFirst { it.id == topicId }
+        val target = if (moveUp) index - 1 else index + 1
+        if (index < 0 || target !in list.indices) return
+        val mutable = list.toMutableList()
+        val item = mutable.removeAt(index)
+        mutable.add(target, item)
+        val now = System.currentTimeMillis()
+        mutable.forEachIndexed { i, topic ->
+            if (topic.orderIndex != i) {
+                studyDao.updateTopic(topic.copy(orderIndex = i, updatedAt = now))
+            }
+        }
+    }
+
+    suspend fun saveTopicLearningReview(
+        topicId: Long,
+        understandingScore: Int,
+        recallScore: Int,
+        practiceScore: Int,
+        retentionScore: Int,
+        difficultyLevel: Int,
+        addedPracticeQuestions: Int,
+        addedStudyMinutes: Int,
+        markCompleted: Boolean,
+        scheduleRevision: Boolean
+    ) {
+        val existing = studyDao.getTopicById(topicId) ?: return
+        val now = System.currentTimeMillis()
+        val dueTomorrow = now + 86_400_000L
+
+        val nextRev = if (scheduleRevision) dueTomorrow else existing.nextRevisionAt
+
+        studyDao.updateTopic(
+            existing.copy(
+                understandingScore = understandingScore.coerceIn(0, 100),
+                recallScore = recallScore.coerceIn(0, 100),
+                practiceScore = practiceScore.coerceIn(0, 100),
+                retentionScore = retentionScore.coerceIn(0, 100),
+                difficultyLevel = difficultyLevel.coerceIn(0, 100),
+                practiceQuestionsSolved = existing.practiceQuestionsSolved + addedPracticeQuestions.coerceAtLeast(0),
+                totalTimeSpentMinutes = existing.totalTimeSpentMinutes + addedStudyMinutes.coerceAtLeast(0),
+                isCompleted = markCompleted,
+                lastStudiedAt = now,
+                nextRevisionAt = nextRev,
+                updatedAt = now
+            )
+        )
+
+        if (scheduleRevision && trackingDao.countPendingRevisionsForTopic(topicId) == 0) {
+            trackingDao.insertRevisionTask(
+                RevisionTaskEntity(
+                    topicId = topicId,
+                    subjectId = existing.subjectId,
+                    revisionStep = 1,
+                    dueAtMillis = dueTomorrow,
+                    urgencyScore = (100 - recallScore.coerceIn(0, 100)).coerceIn(30, 95),
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
+    suspend fun saveNote(
+        id: Long? = null,
+        subjectId: Long,
+        chapterId: Long?,
+        topicId: Long,
+        category: NoteCategory,
+        title: String,
+        content: String
+    ) {
+        val now = System.currentTimeMillis()
+        if (id == null) {
+            studyDao.insertNote(
+                StudyNoteEntity(
+                    subjectId = subjectId,
+                    chapterId = chapterId,
+                    topicId = topicId,
+                    category = category,
+                    title = title.trim().ifBlank { category.label },
+                    content = content.trim(),
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        } else {
+            val existing = studyDao.getNoteById(id) ?: return
+            studyDao.updateNote(
+                existing.copy(
+                    category = category,
+                    title = title.trim().ifBlank { category.label },
+                    content = content.trim(),
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
+    suspend fun deleteNote(noteId: Long) {
+        val existing = studyDao.getNoteById(noteId) ?: return
+        studyDao.deleteNote(existing)
+    }
+
+    suspend fun saveMistake(
+        id: Long? = null,
+        subjectId: Long,
+        chapterId: Long?,
+        topicId: Long?,
+        mistakeType: MistakeType,
+        description: String,
+        correctExplanation: String
+    ) {
+        val now = System.currentTimeMillis()
+        if (id == null) {
+            studyDao.insertMistake(
+                MistakeLogEntity(
+                    subjectId = subjectId,
+                    chapterId = chapterId,
+                    topicId = topicId,
+                    mistakeType = mistakeType,
+                    description = description.trim(),
+                    correctExplanation = correctExplanation.trim(),
+                    repetitionCount = 1,
+                    isResolved = false,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        } else {
+            val existing = studyDao.getMistakeById(id) ?: return
+            studyDao.updateMistake(
+                existing.copy(
+                    subjectId = subjectId,
+                    chapterId = chapterId,
+                    topicId = topicId,
+                    mistakeType = mistakeType,
+                    description = description.trim(),
+                    correctExplanation = correctExplanation.trim(),
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
+    suspend fun incrementMistakeRepetition(mistakeId: Long) {
+        val existing = studyDao.getMistakeById(mistakeId) ?: return
+        studyDao.updateMistake(
+            existing.copy(
+                repetitionCount = existing.repetitionCount + 1,
+                isResolved = false,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun toggleMistakeResolved(mistakeId: Long) {
+        val existing = studyDao.getMistakeById(mistakeId) ?: return
+        studyDao.updateMistake(
+            existing.copy(
+                isResolved = !existing.isResolved,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteMistake(mistakeId: Long) {
+        val existing = studyDao.getMistakeById(mistakeId) ?: return
+        studyDao.deleteMistake(existing)
+    }
+
+    // --- EXISTING PHASE 1 & 2 METHODS (PRESERVED) ---
 
     fun observeActiveFocusSession(): Flow<FocusSessionEntity?> = trackingDao.observeActiveFocusSession()
 
@@ -660,5 +1289,19 @@ class MyLifeRepository(
         val revisions: List<RevisionTaskEntity>,
         val activeFocus: FocusSessionEntity?,
         val settings: UserSettingsEntity
+    )
+
+    private data class HierarchySnapshot(
+        val subjects: List<SubjectEntity>,
+        val chapters: List<ChapterEntity>,
+        val parts: List<StudyPartEntity>,
+        val topics: List<TopicEntity>
+    )
+
+    private data class VaultExtrasSnapshot(
+        val notes: List<StudyNoteEntity>,
+        val mistakes: List<MistakeLogEntity>,
+        val revisions: List<RevisionTaskEntity>,
+        val sessions: List<StudySessionEntity>
     )
 }
