@@ -12,10 +12,12 @@ import com.mylife.ai.data.database.entity.StudyNoteEntity
 import com.mylife.ai.data.database.entity.StudyPartEntity
 import com.mylife.ai.data.database.entity.StudySessionEntity
 import com.mylife.ai.data.database.entity.SubjectEntity
+import com.mylife.ai.data.database.entity.SubTaskEntity
 import com.mylife.ai.data.database.entity.TopicEntity
 import com.mylife.ai.data.database.entity.UserSettingsEntity
 import com.mylife.ai.domain.model.ActiveFocusSummary
 import com.mylife.ai.domain.model.ChapterStatsItem
+import com.mylife.ai.domain.model.ConflictSeverity
 import com.mylife.ai.domain.model.ElasticityType
 import com.mylife.ai.domain.model.EnrichedRevisionItem
 import com.mylife.ai.domain.model.EnrichedSessionItem
@@ -28,15 +30,20 @@ import com.mylife.ai.domain.model.NoteCategory
 import com.mylife.ai.domain.model.PartStatsItem
 import com.mylife.ai.domain.model.ProgressOverview
 import com.mylife.ai.domain.model.RecallRating
+import com.mylife.ai.domain.model.ScheduleConflict
 import com.mylife.ai.domain.model.SessionStatus
 import com.mylife.ai.domain.model.StudyNoteItem
 import com.mylife.ai.domain.model.StudyVaultData
+import com.mylife.ai.domain.model.SubTaskDraft
+import com.mylife.ai.domain.model.SubTaskItemModel
 import com.mylife.ai.domain.model.SubjectStatsItem
 import com.mylife.ai.domain.model.TaskType
+import com.mylife.ai.domain.model.TimetableSessionModel
 import com.mylife.ai.domain.model.TopicItemModel
 import com.mylife.ai.domain.model.TopicRevisionHistoryItem
 import com.mylife.ai.domain.usecase.HomeDashboardEngine
 import com.mylife.ai.domain.usecase.StudyMasteryEngine
+import com.mylife.ai.domain.usecase.TimetableConflictEngine
 import com.mylife.ai.utils.DateTimeUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -48,6 +55,369 @@ class MyLifeRepository(
     private val trackingDao: TrackingDao,
     private val settingsDao: SettingsDao
 ) {
+
+    // --- PHASE 4: ADVANCED TIMETABLE & HYBRID MODE ---
+
+    fun observeAllTimetableSessions(): Flow<List<TimetableSessionModel>> {
+        return combine(
+            sessionDao.observeAllSessions(),
+            sessionDao.observeAllSubTasks(),
+            studyDao.observeSubjects(),
+            studyDao.observeChapters(),
+            studyDao.observeTopics()
+        ) { sessions, allSubTasks, subjects, chapters, topics ->
+            val subjectsById = subjects.associateBy { it.id }
+            val chaptersById = chapters.associateBy { it.id }
+            val topicsById = topics.associateBy { it.id }
+            val subTasksBySession = allSubTasks.groupBy { it.sessionId }
+
+            sessions.map { session ->
+                val enriched = EnrichedSessionItem(
+                    id = session.id,
+                    title = session.title,
+                    subjectName = session.subjectId?.let { subjectsById[it]?.name },
+                    chapterName = session.chapterId?.let { chaptersById[it]?.name },
+                    topicTitle = session.topicId?.let { topicsById[it]?.title },
+                    taskType = session.taskType,
+                    elasticityType = session.elasticityType,
+                    priorityScore = session.priorityScore,
+                    plannedStartMillis = session.plannedStartMillis,
+                    plannedEndMillis = session.plannedEndMillis,
+                    plannedDurationMinutes = session.plannedDurationMinutes,
+                    actualStartMillis = session.actualStartMillis,
+                    actualEndMillis = session.actualEndMillis,
+                    actualDurationMinutes = session.actualDurationMinutes,
+                    actualDurationSeconds = if (session.actualDurationSeconds > 0L) {
+                        session.actualDurationSeconds
+                    } else {
+                        session.actualDurationMinutes * 60L
+                    },
+                    status = session.status,
+                    notes = session.notes
+                )
+                val subTaskModels = subTasksBySession[session.id].orEmpty().map { sub ->
+                    SubTaskItemModel(
+                        id = sub.id,
+                        sessionId = sub.sessionId,
+                        title = sub.title,
+                        plannedStartMillis = sub.plannedStartMillis,
+                        plannedEndMillis = sub.plannedEndMillis,
+                        actualStartMillis = sub.actualStartMillis,
+                        actualEndMillis = sub.actualEndMillis,
+                        status = sub.status,
+                        note = sub.note,
+                        orderIndex = sub.orderIndex
+                    )
+                }
+                TimetableSessionModel(
+                    session = enriched,
+                    dateKey = session.dateKey,
+                    isHybridMode = session.isHybridMode || subTaskModels.isNotEmpty(),
+                    subTasks = subTaskModels,
+                    startDelayMinutes = TimetableConflictEngine.computeStartDelayMinutes(
+                        session.plannedStartMillis,
+                        session.actualStartMillis
+                    ),
+                    finishVarianceMinutes = TimetableConflictEngine.computeFinishVarianceMinutes(
+                        session.plannedEndMillis,
+                        session.actualEndMillis
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun checkSessionConflicts(
+        dateKey: String,
+        startMillis: Long,
+        durationMinutes: Int,
+        taskType: TaskType,
+        ignoreSessionId: Long? = null
+    ): Pair<List<ScheduleConflict>, Long> {
+        val existingOnDay = sessionDao.getSessionsForDateOnce(dateKey)
+        val settings = settingsDao.getSettingsOnce() ?: UserSettingsEntity()
+        val endMillis = startMillis + (durationMinutes.coerceIn(5, 480) * 60_000L)
+
+        val conflicts = TimetableConflictEngine.detectConflicts(
+            candidateStartMillis = startMillis,
+            candidateEndMillis = endMillis,
+            taskType = taskType,
+            existingSessionsOnDay = existingOnDay,
+            ignoreSessionId = ignoreSessionId,
+            wakeUpTime = settings.wakeUpTime,
+            sleepTime = settings.sleepTime
+        )
+        val suggestedStart = TimetableConflictEngine.findNextFreeSlotMillis(
+            desiredStartMillis = startMillis,
+            durationMinutes = durationMinutes,
+            existingSessionsOnDay = existingOnDay,
+            ignoreSessionId = ignoreSessionId,
+            bufferMinutes = 5
+        )
+        return conflicts to suggestedStart
+    }
+
+    suspend fun saveTimetableSession(
+        id: Long? = null,
+        title: String,
+        dateKey: String,
+        subjectName: String,
+        taskType: TaskType,
+        elasticityType: ElasticityType,
+        priorityScore: Int,
+        startMillis: Long,
+        durationMinutes: Int,
+        isHybridMode: Boolean,
+        subTaskDrafts: List<SubTaskDraft>,
+        notes: String
+    ): Long {
+        val cleanTitle = title.trim()
+        val cleanDuration = durationMinutes.coerceIn(5, 480)
+        val endMillis = startMillis + (cleanDuration * 60_000L)
+        val now = System.currentTimeMillis()
+        val subjectId = if (subjectName.isNotBlank()) getOrCreateSubjectId(subjectName.trim()) else null
+
+        val sessionId = if (id == null) {
+            sessionDao.insertSession(
+                StudySessionEntity(
+                    title = cleanTitle,
+                    dateKey = dateKey,
+                    taskType = taskType,
+                    elasticityType = elasticityType,
+                    priorityScore = priorityScore.coerceIn(1, 100),
+                    subjectId = subjectId,
+                    plannedStartMillis = startMillis,
+                    plannedEndMillis = endMillis,
+                    plannedDurationMinutes = cleanDuration,
+                    status = if (startMillis <= now && dateKey == DateTimeUtils.todayDateKey()) {
+                        SessionStatus.READY
+                    } else {
+                        SessionStatus.UPCOMING
+                    },
+                    isHybridMode = isHybridMode || subTaskDrafts.isNotEmpty(),
+                    notes = notes.trim(),
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        } else {
+            val existing = sessionDao.getSessionById(id)
+            if (existing != null) {
+                sessionDao.updateSession(
+                    existing.copy(
+                        title = cleanTitle,
+                        dateKey = dateKey,
+                        taskType = taskType,
+                        elasticityType = elasticityType,
+                        priorityScore = priorityScore.coerceIn(1, 100),
+                        subjectId = subjectId,
+                        plannedStartMillis = startMillis,
+                        plannedEndMillis = endMillis,
+                        plannedDurationMinutes = cleanDuration,
+                        isHybridMode = isHybridMode || subTaskDrafts.isNotEmpty(),
+                        notes = notes.trim(),
+                        updatedAt = now
+                    )
+                )
+            }
+            id
+        }
+
+        if (isHybridMode && subTaskDrafts.isNotEmpty()) {
+            sessionDao.deleteSubTasksForSession(sessionId)
+            var cursor = startMillis
+            subTaskDrafts.forEachIndexed { index, draft ->
+                val subDurationMillis = draft.durationMinutes.coerceIn(1, 240) * 60_000L
+                sessionDao.insertSubTask(
+                    SubTaskEntity(
+                        sessionId = sessionId,
+                        title = draft.title.trim(),
+                        plannedStartMillis = cursor,
+                        plannedEndMillis = cursor + subDurationMillis,
+                        status = SessionStatus.UPCOMING,
+                        note = draft.note.trim(),
+                        orderIndex = index,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+                cursor += subDurationMillis
+            }
+        } else if (!isHybridMode && id != null) {
+            sessionDao.deleteSubTasksForSession(sessionId)
+        }
+
+        return sessionId
+    }
+
+    suspend fun addSubTaskToSession(
+        sessionId: Long,
+        title: String,
+        durationMinutes: Int,
+        note: String = ""
+    ) {
+        val parent = sessionDao.getSessionById(sessionId) ?: return
+        val existingSubs = sessionDao.getSubTasksForSessionOnce(sessionId)
+        val start = existingSubs.lastOrNull()?.plannedEndMillis ?: parent.plannedStartMillis
+        val end = start + (durationMinutes.coerceIn(1, 240) * 60_000L)
+        val now = System.currentTimeMillis()
+
+        sessionDao.insertSubTask(
+            SubTaskEntity(
+                sessionId = sessionId,
+                title = title.trim(),
+                plannedStartMillis = start,
+                plannedEndMillis = end,
+                status = SessionStatus.UPCOMING,
+                note = note.trim(),
+                orderIndex = existingSubs.size,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        if (!parent.isHybridMode) {
+            sessionDao.updateSession(parent.copy(isHybridMode = true, updatedAt = now))
+        }
+    }
+
+    suspend fun toggleSubTaskCompleted(subTaskId: Long) {
+        val sub = sessionDao.getSubTaskById(subTaskId) ?: return
+        val now = System.currentTimeMillis()
+        val markDone = sub.status != SessionStatus.COMPLETED
+
+        sessionDao.updateSubTask(
+            sub.copy(
+                status = if (markDone) SessionStatus.COMPLETED else SessionStatus.UPCOMING,
+                actualStartMillis = if (markDone) (sub.actualStartMillis ?: now) else null,
+                actualEndMillis = if (markDone) now else null,
+                updatedAt = now
+            )
+        )
+
+        // Sync parent session progress automatically
+        val parent = sessionDao.getSessionById(sub.sessionId) ?: return
+        val allSubs = sessionDao.getSubTasksForSessionOnce(sub.sessionId)
+        if (allSubs.isEmpty()) return
+
+        val doneCount = allSubs.count { it.status == SessionStatus.COMPLETED }
+        val completedPlannedMins = allSubs
+            .filter { it.status == SessionStatus.COMPLETED }
+            .sumOf { ((it.plannedEndMillis - it.plannedStartMillis).coerceAtLeast(60_000L) / 60_000L).toInt() }
+
+        val updatedStatus = when {
+            doneCount == allSubs.size -> SessionStatus.COMPLETED
+            doneCount > 0 && parent.status != SessionStatus.RUNNING -> SessionStatus.PARTIALLY_COMPLETED
+            doneCount == 0 && parent.status == SessionStatus.COMPLETED -> SessionStatus.READY
+            else -> parent.status
+        }
+
+        sessionDao.updateSession(
+            parent.copy(
+                status = updatedStatus,
+                actualStartMillis = parent.actualStartMillis ?: if (doneCount > 0) now else null,
+                actualEndMillis = if (doneCount == allSubs.size) now else parent.actualEndMillis,
+                actualDurationMinutes = maxOf(parent.actualDurationMinutes, completedPlannedMins),
+                actualDurationSeconds = maxOf(parent.actualDurationSeconds, completedPlannedMins * 60L),
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun deleteSubTask(subTaskId: Long) {
+        val sub = sessionDao.getSubTaskById(subTaskId) ?: return
+        sessionDao.deleteSubTask(sub)
+    }
+
+    suspend fun completeSessionWithReview(
+        sessionId: Long,
+        outcomeStatus: SessionStatus,
+        actualMinutes: Int,
+        difficulty: Int,
+        understanding: Int,
+        incompleteReason: String
+    ) {
+        val session = sessionDao.getSessionById(sessionId) ?: return
+        val now = System.currentTimeMillis()
+        val safeMinutes = actualMinutes.coerceAtLeast(0)
+
+        val reviewLine = buildString {
+            append("[Review] ${outcomeStatus.name.replace("_", " ")} • Actual ${safeMinutes}m")
+            append(" • Difficulty $difficulty% • Understanding $understanding%")
+            if (incompleteReason.isNotBlank()) append(" • Reason: ${incompleteReason.trim()}")
+        }
+        val mergedNotes = if (session.notes.isBlank()) reviewLine else "${session.notes}\n$reviewLine"
+
+        sessionDao.updateSession(
+            session.copy(
+                actualEndMillis = now,
+                actualStartMillis = null,
+                actualDurationMinutes = safeMinutes,
+                actualDurationSeconds = safeMinutes * 60L,
+                status = outcomeStatus,
+                notes = mergedNotes,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun shiftSessionSafely(
+        sessionId: Long,
+        shiftMinutes: Int,
+        allowConflictOverride: Boolean = false
+    ): Result<StudySessionEntity> {
+        val session = sessionDao.getSessionById(sessionId)
+            ?: return Result.failure(IllegalArgumentException("Session not found."))
+
+        if (session.elasticityType == ElasticityType.FIXED) {
+            return Result.failure(
+                IllegalStateException("This session is FIXED. Edit its time manually if you want to move it.")
+            )
+        }
+
+        val shiftMillis = shiftMinutes * 60_000L
+        val newStart = session.plannedStartMillis + shiftMillis
+        val newEnd = session.plannedEndMillis + shiftMillis
+
+        if (!allowConflictOverride) {
+            val existingOnDay = sessionDao.getSessionsForDateOnce(session.dateKey)
+            val blocking = TimetableConflictEngine.detectConflicts(
+                candidateStartMillis = newStart,
+                candidateEndMillis = newEnd,
+                taskType = session.taskType,
+                existingSessionsOnDay = existingOnDay,
+                ignoreSessionId = session.id
+            ).filter { it.severity == ConflictSeverity.BLOCKING }
+
+            if (blocking.isNotEmpty()) {
+                return Result.failure(IllegalStateException(blocking.first().message))
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val updated = session.copy(
+            plannedStartMillis = newStart,
+            plannedEndMillis = newEnd,
+            status = SessionStatus.RESCHEDULED,
+            updatedAt = now
+        )
+        sessionDao.updateSession(updated)
+
+        // Shift linked Hybrid Mode subtasks by the exact same delta
+        val subs = sessionDao.getSubTasksForSessionOnce(session.id)
+        subs.forEach { sub ->
+            sessionDao.updateSubTask(
+                sub.copy(
+                    plannedStartMillis = sub.plannedStartMillis + shiftMillis,
+                    plannedEndMillis = sub.plannedEndMillis + shiftMillis,
+                    updatedAt = now
+                )
+            )
+        }
+
+        return Result.success(updated)
+    }
+
+    // --- EXISTING PHASE 1, 2 & 3 METHODS (PRESERVED) ---
 
     fun observeHomeOverview(
         dateKey: String = DateTimeUtils.todayDateKey(),
@@ -223,8 +593,6 @@ class MyLifeRepository(
             )
         }
     }
-
-    // --- PHASE 3: COMPLETE STUDY VAULT FLOW ---
 
     fun observeStudyVaultData(): Flow<StudyVaultData> {
         val hierarchyFlow = combine(
@@ -408,8 +776,6 @@ class MyLifeRepository(
             )
         }
     }
-
-    // --- PHASE 3: HIERARCHY CRUD, REORDER, LEARNING REVIEW, NOTES & MISTAKE LOG ---
 
     suspend fun createOrUpdateSubject(
         id: Long? = null,
@@ -837,8 +1203,6 @@ class MyLifeRepository(
         val existing = studyDao.getMistakeById(mistakeId) ?: return
         studyDao.deleteMistake(existing)
     }
-
-    // --- EXISTING PHASE 1 & 2 METHODS (PRESERVED) ---
 
     fun observeActiveFocusSession(): Flow<FocusSessionEntity?> = trackingDao.observeActiveFocusSession()
 
