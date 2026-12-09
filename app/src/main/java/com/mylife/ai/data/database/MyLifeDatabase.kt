@@ -5,6 +5,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mylife.ai.data.database.dao.SessionDao
 import com.mylife.ai.data.database.dao.SettingsDao
 import com.mylife.ai.data.database.dao.StudyDao
@@ -33,7 +35,7 @@ import com.mylife.ai.data.database.entity.UserSettingsEntity
         UserSettingsEntity::class,
         DailyStatisticsEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -47,6 +49,18 @@ abstract class MyLifeDatabase : RoomDatabase() {
     companion object {
         private const val DATABASE_NAME = "mylife_ai.db"
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE study_sessions ADD COLUMN actualDurationSeconds INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "UPDATE study_sessions SET actualDurationSeconds = actualDurationMinutes * 60 " +
+                        "WHERE actualDurationSeconds = 0 AND actualDurationMinutes > 0"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MyLifeDatabase? = null
 
@@ -56,7 +70,10 @@ abstract class MyLifeDatabase : RoomDatabase() {
                     context.applicationContext,
                     MyLifeDatabase::class.java,
                     DATABASE_NAME
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
