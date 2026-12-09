@@ -2,30 +2,33 @@ package com.mylife.ai.ui.navigation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import com.mylife.ai.data.repository.MyLifeRepository
+import com.mylife.ai.data.local.AppContainer
 import com.mylife.ai.ui.screens.home.HomeViewModel
+import com.mylife.ai.ui.screens.mentor.AiMentorViewModel
 import com.mylife.ai.ui.screens.progress.ProgressViewModel
 import com.mylife.ai.ui.screens.settings.SettingsViewModel
 import com.mylife.ai.ui.screens.study.StudyViewModel
 import com.mylife.ai.ui.screens.timetable.TimetableViewModel
 
 class MyLifeViewModelFactory(
-    private val repository: MyLifeRepository
+    private val container: AppContainer
 ) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         return when {
             modelClass.isAssignableFrom(HomeViewModel::class.java) ->
-                HomeViewModel(repository) as T
+                HomeViewModel(container.repository) as T
             modelClass.isAssignableFrom(TimetableViewModel::class.java) ->
-                TimetableViewModel(repository) as T
+                TimetableViewModel(container.repository) as T
             modelClass.isAssignableFrom(StudyViewModel::class.java) ->
-                StudyViewModel(repository) as T
+                StudyViewModel(container.repository) as T
+            modelClass.isAssignableFrom(AiMentorViewModel::class.java) ->
+                AiMentorViewModel(container.schedulerRepository) as T
             modelClass.isAssignableFrom(ProgressViewModel::class.java) ->
-                ProgressViewModel(repository) as T
+                ProgressViewModel(container.repository) as T
             modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
-                SettingsViewModel(repository) as T
+                SettingsViewModel(container.repository) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
     }
