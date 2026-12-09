@@ -125,6 +125,7 @@ data class TopicEntity(
     val isCompleted: Boolean = false,
     val lastStudiedAt: Long? = null,
     val nextRevisionAt: Long? = null,
+    val prerequisiteTopicId: Long? = null,
     val orderIndex: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
