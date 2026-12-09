@@ -2,6 +2,8 @@ package com.mylife.ai.ui.screens.mentor
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mylife.ai.ai.AiContextPayload
+import com.mylife.ai.ai.AiProvider
 import com.mylife.ai.data.database.entity.StudySessionEntity
 import com.mylife.ai.data.repository.MentorIntelligenceSnapshot
 import com.mylife.ai.data.repository.SchedulerRepository
@@ -9,11 +11,16 @@ import com.mylife.ai.domain.scheduler.MicroTaskSuggestion
 import com.mylife.ai.domain.scheduler.PlannedSlotProposal
 import com.mylife.ai.domain.scheduler.RecoveryOptionPlan
 import com.mylife.ai.domain.scheduler.RecoveryOptionType
+import com.mylife.ai.domain.usecase.AntiProcrastinationNudge
+import com.mylife.ai.domain.usecase.IntelligenceCoachEngine
+import com.mylife.ai.domain.usecase.RegretMinimizationPick
+import com.mylife.ai.domain.usecase.TomorrowProtectionSummary
 import com.mylife.ai.utils.DateTimeUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -27,8 +34,18 @@ data class MentorChatMessage(
     val actionApplied: Boolean = false
 )
 
+data class CoachIntelligenceUiState(
+    val antiProcrastinationNudges: List<AntiProcrastinationNudge> = emptyList(),
+    val dominoBlockedCount: Int = 0,
+    val dominoSummary: String? = null,
+    val tomorrowProtection: TomorrowProtectionSummary? = null,
+    val regretMinimizer: RegretMinimizationPick? = null,
+    val isCloudAiConfigured: Boolean = false
+)
+
 class AiMentorViewModel(
-    private val schedulerRepository: SchedulerRepository
+    private val schedulerRepository: SchedulerRepository,
+    private val aiProvider: AiProvider? = null
 ) : ViewModel() {
 
     val snapshot: StateFlow<MentorIntelligenceSnapshot> = schedulerRepository
@@ -39,12 +56,66 @@ class AiMentorViewModel(
             initialValue = MentorIntelligenceSnapshot()
         )
 
+    val coachState: StateFlow<CoachIntelligenceUiState> = snapshot
+        .map { snap ->
+            val nudges = IntelligenceCoachEngine.detectAntiProcrastinationNudges(snap.todaySessions)
+            val regretPick = IntelligenceCoachEngine.pickRegretMinimizer(snap.rankedCandidates)
+
+            val todayLocal = DateTimeUtils.parseDateKey(DateTimeUtils.todayDateKey())
+            val tomorrowKey = DateTimeUtils.dateKeyFor(todayLocal.plusDays(1))
+            val tomorrowMins = snap.upcomingWeekLoadByDate[tomorrowKey] ?: 0
+            val capacityMins = (snap.settings.dailyAvailableHours * 60).coerceAtLeast(60)
+            val unfinishedToday = snap.missedTodaySessions.size
+
+            val tomorrowRec = when {
+                tomorrowMins > capacityMins ->
+                    "Tomorrow ($tomorrowKey) exceeds capacity (${DateTimeUtils.formatMinutes(tomorrowMins)} / ${DateTimeUtils.formatMinutes(capacityMins)}). Trim flexible tasks tonight."
+                tomorrowMins == 0 && unfinishedToday > 0 ->
+                    "Tomorrow is open. Carry over only the top 1–2 unfinished blocks so tomorrow stays realistic."
+                tomorrowMins == 0 ->
+                    "Tomorrow has no blocks scheduled yet. Pre-plan your first morning session tonight."
+                else ->
+                    "Tomorrow is balanced (${DateTimeUtils.formatMinutes(tomorrowMins)} / ${DateTimeUtils.formatMinutes(capacityMins)} capacity)."
+            }
+
+            val tomorrowProtection = TomorrowProtectionSummary(
+                tomorrowDateKey = tomorrowKey,
+                tomorrowPlannedMinutes = tomorrowMins,
+                dailyCapacityMinutes = capacityMins,
+                unfinishedTodayCount = unfinishedToday,
+                isTomorrowSafe = tomorrowMins <= capacityMins,
+                recommendation = tomorrowRec
+            )
+
+            val dominoSummary = if (snap.blockedByDependency.isNotEmpty()) {
+                val prereqs = snap.blockedByDependency.mapNotNull { it.prerequisiteTitle }.distinct()
+                "Domino Effect: ${snap.blockedByDependency.size} topic(s) blocked waiting on ${prereqs.take(2).joinToString(", ")}."
+            } else null
+
+            CoachIntelligenceUiState(
+                antiProcrastinationNudges = nudges,
+                dominoBlockedCount = snap.blockedByDependency.size,
+                dominoSummary = dominoSummary,
+                tomorrowProtection = tomorrowProtection,
+                regretMinimizer = regretPick,
+                isCloudAiConfigured = aiProvider?.getConfig()?.let { it.cloudEnabled && it.hasApiKey } == true
+            )
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = CoachIntelligenceUiState()
+        )
+
+    private val _actionHistory = MutableStateFlow<List<String>>(emptyList())
+    val actionHistory: StateFlow<List<String>> = _actionHistory.asStateFlow()
+
     private val _messages = MutableStateFlow(
         listOf(
             MentorChatMessage(
                 id = 1L,
                 fromUser = false,
-                text = "MYLIFE AI Deterministic Scheduling Engine is active (100% Offline). Tap any command below to analyze your real study database, plan your day, or recover missed sessions safely."
+                text = "MYLIFE AI Hybrid Mentor is ready (Offline-First Deterministic Engine active). All schedule changes require your confirmation and protect sleep & fixed commitments."
             )
         )
     )
@@ -59,6 +130,7 @@ class AiMentorViewModel(
 
         viewModelScope.launch {
             val snap = schedulerRepository.getSnapshotOnce()
+            val coach = coachState.value
             val lower = command.lowercase()
 
             val reply = when {
@@ -71,12 +143,38 @@ class AiMentorViewModel(
                             text = "No open slots or study topics found for a 2-hour Minimum Viable Day. Add at least one subject/topic or free up time before sleep (${snap.settings.sleepTime})."
                         )
                     } else {
-                        val details = formatProposalsSummary(mvdSlots)
                         MentorChatMessage(
                             id = nowId + 1,
                             fromUser = false,
-                            text = "Minimum Viable Day (2-Hour Consistency Plan):\n$details\nReview and tap Confirm to add these blocks safely.",
+                            text = "Day Survival / Minimum Viable Day (2-Hour Plan):\n${formatProposalsSummary(mvdSlots)}\nReview and confirm to apply safely.",
                             proposedSlots = mvdSlots
+                        )
+                    }
+                }
+
+                lower.contains("yesterday") -> {
+                    val regret = coach.regretMinimizer
+                    val mvd = schedulerRepository.proposeMinimumViableDay(budgetMinutes = 120)
+                    val msg = buildString {
+                        append("Resetting cleanly after yesterday — never try to cram two full days into one.\n")
+                        if (regret != null) append("\nRegret Minimizer #1: ${regret.title}\n${regret.reason}\n")
+                        if (mvd.isNotEmpty()) append("\nRealistic Restart Plan:\n${formatProposalsSummary(mvd)}")
+                    }
+                    MentorChatMessage(id = nowId + 1, fromUser = false, text = msg.trim(), proposedSlots = mvd)
+                }
+
+                lower.contains("show my missed") -> {
+                    if (snap.missedTodaySessions.isEmpty()) {
+                        MentorChatMessage(id = nowId + 1, fromUser = false, text = "Zero missed sessions today!")
+                    } else {
+                        val lines = snap.missedTodaySessions.joinToString("\n") {
+                            "• ${it.title} (${DateTimeUtils.formatMillisAsTime(it.plannedStartMillis)}, ${it.plannedDurationMinutes}m)"
+                        }
+                        MentorChatMessage(
+                            id = nowId + 1,
+                            fromUser = false,
+                            text = "Missed / Overdue Sessions Today (${snap.missedTodaySessions.size}):\n$lines",
+                            recoveryOptions = snap.recoveryOptions
                         )
                     }
                 }
@@ -86,7 +184,7 @@ class AiMentorViewModel(
                         MentorChatMessage(
                             id = nowId + 1,
                             fromUser = false,
-                            text = "No missed flexible sessions detected today (${snap.missedTodaySessions.size} missed total). Fixed and completed sessions are always protected."
+                            text = "No missed flexible sessions detected today. Fixed & completed sessions are always protected."
                         )
                     } else {
                         val summary = snap.recoveryOptions.joinToString("\n\n") { opt ->
@@ -95,7 +193,7 @@ class AiMentorViewModel(
                         MentorChatMessage(
                             id = nowId + 1,
                             fromUser = false,
-                            text = "Time Collapse Recovery — ${snap.missedTodaySessions.size} overdue/missed session(s) detected:\n\n$summary\n\nChoose one option below to apply:",
+                            text = "Time Collapse Recovery — ${snap.missedTodaySessions.size} overdue/missed session(s):\n\n$summary\n\nChoose an option to confirm:",
                             recoveryOptions = snap.recoveryOptions
                         )
                     }
@@ -116,9 +214,9 @@ class AiMentorViewModel(
                             id = nowId + 1,
                             fromUser = false,
                             text = if (mvd.isEmpty()) {
-                                "Your workload is already light today (${DateTimeUtils.formatMinutes(snap.overplanningAudit.plannedStudyMinutes)} planned)."
+                                "Your workload is already realistic today (${DateTimeUtils.formatMinutes(snap.overplanningAudit.plannedStudyMinutes)} planned)."
                             } else {
-                                "Light 90-minute Minimum Viable Day suggestion:\n${formatProposalsSummary(mvd)}"
+                                "Compact 90-minute Minimum Viable Day suggestion:\n${formatProposalsSummary(mvd)}"
                             },
                             proposedSlots = mvd
                         )
@@ -132,19 +230,17 @@ class AiMentorViewModel(
                             id = nowId + 1,
                             fromUser = false,
                             text = if (snap.totalSubjects == 0 && snap.totalTopics == 0) {
-                                "Add at least one Subject or Topic in Study Vault so I can calculate a real priority-ranked plan."
+                                "Add at least one Subject or Topic in Study Vault so I can generate a priority-ranked plan."
                             } else {
-                                "Your remaining waking window before ${snap.settings.sleepTime} has no free capacity left (${DateTimeUtils.formatMinutes(snap.overplanningAudit.plannedStudyMinutes)} already planned)."
+                                "No free capacity left before sleep (${snap.settings.sleepTime})."
                             }
                         )
                     } else {
-                        val blockedNote = if (snap.blockedByDependency.isNotEmpty()) {
-                            "\nBlocked by prerequisites: ${snap.blockedByDependency.size} topic(s) skipped until prerequisites complete."
-                        } else ""
+                        val dominoNote = coach.dominoSummary?.let { "\n$it" } ?: ""
                         MentorChatMessage(
                             id = nowId + 1,
                             fromUser = false,
-                            text = "Proposed Plan for Today (sleep & fixed commitments protected):\n${formatProposalsSummary(slots)}$blockedNote",
+                            text = "Proposed Plan for Today (sleep & fixed commitments protected):\n${formatProposalsSummary(slots)}$dominoNote",
                             proposedSlots = slots
                         )
                     }
@@ -179,18 +275,13 @@ class AiMentorViewModel(
                 lower.contains("why") && lower.contains("important") -> {
                     val top = snap.rankedCandidates.firstOrNull()
                     if (top == null) {
-                        MentorChatMessage(
-                            id = nowId + 1,
-                            fromUser = false,
-                            text = "No topics found in Study Vault yet to evaluate importance."
-                        )
+                        MentorChatMessage(id = nowId + 1, fromUser = false, text = "No topics found in Study Vault yet.")
                     } else {
                         val b = top.breakdown
                         MentorChatMessage(
                             id = nowId + 1,
                             fromUser = false,
-                            text = "Why \"${top.input.title}\" ranks #1 (${b.totalScore}/100):\n${b.explanation}\n" +
-                                "Exam Importance: ${top.input.examImportance}% | Weakness: ${top.input.personalWeakness}% | Revision Urgency: ${top.input.revisionUrgency}% | Forgetting Risk: ${top.input.forgettingRisk}%."
+                            text = "Why \"${top.input.title}\" ranks #1 (${b.totalScore}/100):\n${b.explanation}"
                         )
                     }
                 }
@@ -201,9 +292,9 @@ class AiMentorViewModel(
                         id = nowId + 1,
                         fromUser = false,
                         text = if (snap.dueRevisionsCount == 0) {
-                            "Zero revisions are due today. Great job staying caught up!"
+                            "Zero revisions are due today. You are caught up!"
                         } else if (revSlots.isEmpty()) {
-                            "${snap.dueRevisionsCount} revision(s) are due, but no open slot fits before sleep (${snap.settings.sleepTime})."
+                            "${snap.dueRevisionsCount} revision(s) due, but no open slot fits before ${snap.settings.sleepTime}."
                         } else {
                             "Prepared ${revSlots.size} revision block(s) for ${snap.dueRevisionsCount} due topic(s):\n${formatProposalsSummary(revSlots)}"
                         },
@@ -213,14 +304,14 @@ class AiMentorViewModel(
 
                 lower.contains("weak") -> {
                     val text = buildString {
-                        append("Real Weakness Analysis from Local Database:\n")
+                        append("Weakness & Lowest-Recall Analysis:\n")
                         append("• Unresolved Mistakes in Log: ${snap.unresolvedMistakesCount}\n")
                         if (snap.weakSubjectNames.isNotEmpty()) {
                             append("\nWeak Subjects:\n")
                             snap.weakSubjectNames.forEach { append("  - $it\n") }
                         }
                         if (snap.weakTopicSummaries.isNotEmpty()) {
-                            append("\nLowest-Recall Topics:\n")
+                            append("\nWeakest Topics:\n")
                             snap.weakTopicSummaries.forEach { append("  - $it\n") }
                         }
                         if (snap.weakSubjectNames.isEmpty() && snap.weakTopicSummaries.isEmpty() && snap.unresolvedMistakesCount == 0) {
@@ -240,23 +331,37 @@ class AiMentorViewModel(
                     MentorChatMessage(
                         id = nowId + 1,
                         fromUser = false,
-                        text = "7-Day Schedule Load Overview (Capacity: ${snap.settings.dailyAvailableHours}h/day):\n$lines",
+                        text = "7-Day Schedule Load (Capacity: ${snap.settings.dailyAvailableHours}h/day):\n$lines",
                         recoveryOptions = listOfNotNull(weeklyOpt)
                     )
                 }
 
                 else -> {
-                    val top = snap.rankedCandidates.firstOrNull()
-                    MentorChatMessage(
-                        id = nowId + 1,
-                        fromUser = false,
-                        text = "Live Study Snapshot:\n" +
-                            "• Subjects: ${snap.totalSubjects} | Topics: ${snap.totalTopics}\n" +
-                            "• Today's Blocks: ${snap.todaySessions.size} (${snap.missedTodaySessions.size} overdue)\n" +
-                            "• Due Revisions: ${snap.dueRevisionsCount} | Open Mistakes: ${snap.unresolvedMistakesCount}\n" +
-                            (top?.let { "• #1 Priority: ${it.input.title} (${it.breakdown.totalScore}/100)\n" } ?: "") +
-                            "Try commands like: \"Plan my day\", \"Rescue my day\", \"What should I study now?\", or \"I have only 2 hours today\"."
-                    )
+                    // Optional minimal-context Cloud AI assist ONLY if explicitly configured by user
+                    val minimalContext = "Subjects: ${snap.totalSubjects}, Topics: ${snap.totalTopics}, " +
+                        "Today Sessions: ${snap.todaySessions.size}, Missed: ${snap.missedTodaySessions.size}, " +
+                        "Due Revisions: ${snap.dueRevisionsCount}, Top Priority: ${snap.rankedCandidates.firstOrNull()?.input?.title ?: "None"}."
+
+                    val cloudAssist = aiProvider?.assist(command, AiContextPayload(minimalContext))
+                    if (cloudAssist != null && cloudAssist.usedCloudAi && cloudAssist.text.isNotBlank()) {
+                        MentorChatMessage(
+                            id = nowId + 1,
+                            fromUser = false,
+                            text = "${cloudAssist.text}\n\n[Optional Cloud AI Assist — local schedule unchanged]"
+                        )
+                    } else {
+                        val top = snap.rankedCandidates.firstOrNull()
+                        MentorChatMessage(
+                            id = nowId + 1,
+                            fromUser = false,
+                            text = "Live Local Study Snapshot:\n" +
+                                "• Subjects: ${snap.totalSubjects} | Topics: ${snap.totalTopics}\n" +
+                                "• Today: ${snap.todaySessions.size} block(s) (${snap.missedTodaySessions.size} overdue)\n" +
+                                "• Due Revisions: ${snap.dueRevisionsCount} | Open Mistakes: ${snap.unresolvedMistakesCount}\n" +
+                                (top?.let { "• #1 Priority: ${it.input.title} (${it.breakdown.totalScore}/100)\n" } ?: "") +
+                                (coach.tomorrowProtection?.let { "• Tomorrow: ${it.recommendation}" } ?: "")
+                        )
+                    }
                 }
             }
             appendMessage(reply)
@@ -271,13 +376,14 @@ class AiMentorViewModel(
         viewModelScope.launch {
             val saved = schedulerRepository.applySlotProposals(proposals)
             markMessageApplied(messageId)
+            recordHistory("Applied ${saved.size} planned block(s) at ${DateTimeUtils.formatMillisAsTime(System.currentTimeMillis())}")
             val s = snapshot.value.settings
             onApplied(saved, s.preSessionReminderMinutes, s.notificationsEnabled)
             appendMessage(
                 MentorChatMessage(
                     id = System.currentTimeMillis(),
                     fromUser = false,
-                    text = "Confirmed & Applied: ${saved.size} study block(s) added/updated in your timetable safely."
+                    text = "Confirmed & Applied: ${saved.size} study block(s) added/updated safely."
                 )
             )
         }
@@ -291,13 +397,14 @@ class AiMentorViewModel(
         viewModelScope.launch {
             val (saved, deferred) = schedulerRepository.applyRecoveryOption(plan)
             markMessageApplied(messageId)
+            recordHistory("Applied ${plan.type.label} (${saved.size} moved, $deferred deferred)")
             val s = snapshot.value.settings
             onApplied(saved, deferred, s.preSessionReminderMinutes, s.notificationsEnabled)
             appendMessage(
                 MentorChatMessage(
                     id = System.currentTimeMillis(),
                     fromUser = false,
-                    text = "Applied ${plan.type.label}: ${saved.size} session(s) rescheduled, $deferred deferred/skipped. Fixed & completed sessions untouched."
+                    text = "Applied ${plan.type.label}: ${saved.size} rescheduled, $deferred deferred. Fixed & completed sessions protected."
                 )
             )
         }
@@ -309,9 +416,14 @@ class AiMentorViewModel(
     ) {
         viewModelScope.launch {
             val saved = schedulerRepository.scheduleMicroTask(micro)
+            recordHistory("Scheduled ${micro.suggestedMinutes}m Invisible Time Bank microtask")
             val s = snapshot.value.settings
             onScheduled(saved, s.preSessionReminderMinutes, s.notificationsEnabled)
         }
+    }
+
+    private fun recordHistory(entry: String) {
+        _actionHistory.update { (listOf(entry) + it).take(20) }
     }
 
     private fun appendMessage(msg: MentorChatMessage) {
