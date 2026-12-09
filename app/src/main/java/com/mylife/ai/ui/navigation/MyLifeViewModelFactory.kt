@@ -18,7 +18,7 @@ class MyLifeViewModelFactory(
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         return when {
             modelClass.isAssignableFrom(HomeViewModel::class.java) ->
-                HomeViewModel(container.repository) as T
+                HomeViewModel(container.repository, container.focusRepository) as T
             modelClass.isAssignableFrom(TimetableViewModel::class.java) ->
                 TimetableViewModel(container.repository) as T
             modelClass.isAssignableFrom(StudyViewModel::class.java) ->
