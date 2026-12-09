@@ -6,6 +6,7 @@ import com.mylife.ai.data.local.AppContainer
 import com.mylife.ai.ui.screens.home.HomeViewModel
 import com.mylife.ai.ui.screens.mentor.AiMentorViewModel
 import com.mylife.ai.ui.screens.progress.ProgressViewModel
+import com.mylife.ai.ui.screens.revision.RevisionViewModel
 import com.mylife.ai.ui.screens.settings.SettingsViewModel
 import com.mylife.ai.ui.screens.study.StudyViewModel
 import com.mylife.ai.ui.screens.timetable.TimetableViewModel
@@ -25,6 +26,8 @@ class MyLifeViewModelFactory(
                 StudyViewModel(container.repository) as T
             modelClass.isAssignableFrom(AiMentorViewModel::class.java) ->
                 AiMentorViewModel(container.schedulerRepository) as T
+            modelClass.isAssignableFrom(RevisionViewModel::class.java) ->
+                RevisionViewModel(container.revisionRepository) as T
             modelClass.isAssignableFrom(ProgressViewModel::class.java) ->
                 ProgressViewModel(container.repository) as T
             modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
