@@ -2,6 +2,7 @@ package com.mylife.ai.data.local
 
 import android.content.Context
 import com.mylife.ai.data.database.MyLifeDatabase
+import com.mylife.ai.data.repository.FocusRepository
 import com.mylife.ai.data.repository.MyLifeRepository
 import com.mylife.ai.data.repository.SchedulerRepository
 
@@ -26,6 +27,12 @@ class AppContainer(context: Context) {
             sessionDao = database.sessionDao(),
             trackingDao = database.trackingDao(),
             settingsDao = database.settingsDao()
+        )
+    }
+
+    val focusRepository: FocusRepository by lazy {
+        FocusRepository(
+            trackingDao = database.trackingDao()
         )
     }
 }
