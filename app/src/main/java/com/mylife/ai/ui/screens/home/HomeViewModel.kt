@@ -2,7 +2,9 @@ package com.mylife.ai.ui.screens.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mylife.ai.data.database.entity.FocusSessionEntity
 import com.mylife.ai.data.database.entity.UserSettingsEntity
+import com.mylife.ai.data.repository.FocusRepository
 import com.mylife.ai.data.repository.MyLifeRepository
 import com.mylife.ai.domain.model.ElasticityType
 import com.mylife.ai.domain.model.HomeDashboardData
@@ -17,22 +19,26 @@ import kotlinx.coroutines.launch
 data class HomeUiState(
     val overview: HomeOverview = HomeOverview(),
     val dashboard: HomeDashboardData = HomeDashboardData(),
-    val settings: UserSettingsEntity = UserSettingsEntity()
+    val settings: UserSettingsEntity = UserSettingsEntity(),
+    val focusHistory: List<FocusSessionEntity> = emptyList()
 )
 
 class HomeViewModel(
-    private val repository: MyLifeRepository
+    private val repository: MyLifeRepository,
+    focusRepository: FocusRepository
 ) : ViewModel() {
 
     val uiState: StateFlow<HomeUiState> = combine(
         repository.observeHomeOverview(),
         repository.observeHomeDashboardData(),
-        repository.observeSettings()
-    ) { overview, dashboard, settings ->
+        repository.observeSettings(),
+        focusRepository.observeFocusHistory()
+    ) { overview, dashboard, settings, focusHistory ->
         HomeUiState(
             overview = overview,
             dashboard = dashboard,
-            settings = settings
+            settings = settings,
+            focusHistory = focusHistory
         )
     }.stateIn(
         scope = viewModelScope,
