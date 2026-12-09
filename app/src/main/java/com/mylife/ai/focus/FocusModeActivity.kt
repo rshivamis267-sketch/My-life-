@@ -16,6 +16,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,11 +31,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -92,6 +96,16 @@ import com.mylife.ai.utils.DateTimeUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private data class FocusCompletionSummary(
+    val title: String,
+    val plannedSeconds: Long,
+    val activeSeconds: Long,
+    val pausedSeconds: Long,
+    val completionPercent: Int,
+    val completedGoal: Boolean,
+    val exitReason: String
+)
+
 class FocusModeActivity : FragmentActivity() {
 
     private var screenPinRequested = false
@@ -99,7 +113,6 @@ class FocusModeActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Show full Focus Mode details directly over the lock screen without unlocking the phone
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -120,7 +133,6 @@ class FocusModeActivity : FragmentActivity() {
         hideSystemBars()
 
         screenPinRequested = intent.getBooleanExtra(EXTRA_PIN_SCREEN, false)
-
         val repository = (application as MyLifeApplication).container.repository
 
         setContent {
@@ -131,69 +143,142 @@ class FocusModeActivity : FragmentActivity() {
                 val scope = rememberCoroutineScope()
 
                 var showUnlockOptions by remember { mutableStateOf(false) }
-                var isPinned by remember { mutableStateOf(isInLockTaskMode()) }
+                var showLockInfoDialog by remember { mutableStateOf(false) }
+                var breakEndMillis by remember { mutableStateOf<Long?>(null) }
+                var completionSummary by remember { mutableStateOf<FocusCompletionSummary?>(null) }
+                var capability by remember { mutableStateOf(FocusRestrictionManager.inspectCapabilities(this)) }
 
-                // Optional Screen Pinning (official Android app-level lock)
                 LaunchedEffect(screenPinRequested) {
                     if (screenPinRequested && !isInLockTaskMode()) {
                         runCatching { startLockTask() }
                         delay(400L)
-                        isPinned = isInLockTaskMode()
+                        capability = FocusRestrictionManager.inspectCapabilities(this@FocusModeActivity)
                     }
                 }
 
-                // Prevent accidental Back press from exiting Focus Mode
-                BackHandler(enabled = true) {
+                // Prevent accidental Back press while focusing
+                BackHandler(enabled = completionSummary == null) {
                     requestUnlockAuthentication {
                         showUnlockOptions = true
                     }
                 }
 
-                FocusModeFullScreenContent(
-                    focus = activeFocus,
-                    isScreenPinned = isPinned,
-                    onToggleScreenPin = {
-                        if (isInLockTaskMode()) {
-                            runCatching { stopLockTask() }
-                        } else {
-                            runCatching { startLockTask() }
+                if (completionSummary != null) {
+                    FocusCompletionScreen(
+                        summary = completionSummary!!,
+                        onFinish = { finish() }
+                    )
+                } else {
+                    FocusModeFullScreenContent(
+                        focus = activeFocus,
+                        capability = capability,
+                        breakEndMillis = breakEndMillis,
+                        onShowLockInfo = { showLockInfoDialog = true },
+                        onToggleScreenPin = {
+                            if (isInLockTaskMode()) {
+                                runCatching { stopLockTask() }
+                            } else {
+                                runCatching { startLockTask() }
+                            }
+                            capability = FocusRestrictionManager.inspectCapabilities(this@FocusModeActivity)
+                        },
+                        onPause = {
+                            scope.launch { repository.pauseActiveFocus() }
+                        },
+                        onResume = {
+                            breakEndMillis = null
+                            scope.launch { repository.resumeActiveFocus() }
+                        },
+                        onUnlockClick = {
+                            requestUnlockAuthentication {
+                                showUnlockOptions = true
+                            }
+                        },
+                        onEmergencyExit = {
+                            val current = activeFocus
+                            val metrics = current?.let { FocusTimerEngine.computeLiveMetrics(it, System.currentTimeMillis()) }
+                            scope.launch {
+                                repository.endActiveFocus(completed = false, reason = "Emergency Exit")
+                                releaseLockAndStopService()
+                                if (current != null && metrics != null) {
+                                    completionSummary = FocusCompletionSummary(
+                                        title = current.title,
+                                        plannedSeconds = metrics.totalPlannedSeconds,
+                                        activeSeconds = metrics.elapsedActiveSeconds,
+                                        pausedSeconds = metrics.pausedSeconds,
+                                        completionPercent = metrics.completionPercent,
+                                        completedGoal = false,
+                                        exitReason = "Emergency Exit"
+                                    )
+                                } else {
+                                    finish()
+                                }
+                            }
                         }
-                        isPinned = isInLockTaskMode()
-                    },
-                    onPause = {
-                        scope.launch { repository.pauseActiveFocus() }
-                    },
-                    onResume = {
-                        scope.launch { repository.resumeActiveFocus() }
-                    },
-                    onUnlockClick = {
-                        requestUnlockAuthentication {
-                            showUnlockOptions = true
+                    )
+                }
+
+                if (showLockInfoDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showLockInfoDialog = false },
+                        containerColor = SurfacePrimary,
+                        title = { Text("Focus Lock Capabilities (Mode A / B)", color = TextPrimary) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(capability.summary, style = MaterialTheme.typography.bodyMedium, color = PurpleAccent)
+                                Text(
+                                    "Mode A (App-Level Lock): Works on every Android phone using full-screen focus lock + Android Screen Pinning.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    "Mode B (Managed Device Kiosk): Full system-wide app restriction requires Android Device Owner provisioning. Emergency calls & exit remain accessible.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showLockInfoDialog = false }) {
+                                Text("Got It", color = PurpleAccent)
+                            }
                         }
-                    },
-                    onEmergencyExit = {
-                        scope.launch {
-                            repository.endActiveFocus(completed = false, reason = "Emergency Exit")
-                            releaseLockAndFinish()
-                        }
-                    }
-                )
+                    )
+                }
 
                 if (showUnlockOptions) {
                     UnlockChoiceDialog(
-                        onResume = { showUnlockOptions = false },
+                        onResume = {
+                            showUnlockOptions = false
+                            breakEndMillis = null
+                            scope.launch { repository.resumeActiveFocus() }
+                        },
                         onFiveMinBreak = {
                             showUnlockOptions = false
+                            breakEndMillis = System.currentTimeMillis() + 5 * 60_000L
                             scope.launch { repository.pauseActiveFocus() }
                         },
                         onExitAndComplete = { completed ->
                             showUnlockOptions = false
+                            val current = activeFocus
+                            val metrics = current?.let { FocusTimerEngine.computeLiveMetrics(it, System.currentTimeMillis()) }
+                            val reason = if (completed) "Completed Focus Session" else "Unlocked & Exited"
                             scope.launch {
-                                repository.endActiveFocus(
-                                    completed = completed,
-                                    reason = if (completed) "Completed Focus Session" else "Unlocked & Exited"
-                                )
-                                releaseLockAndFinish()
+                                repository.endActiveFocus(completed = completed, reason = reason)
+                                releaseLockAndStopService()
+                                if (current != null && metrics != null) {
+                                    completionSummary = FocusCompletionSummary(
+                                        title = current.title,
+                                        plannedSeconds = metrics.totalPlannedSeconds,
+                                        activeSeconds = metrics.elapsedActiveSeconds,
+                                        pausedSeconds = metrics.pausedSeconds,
+                                        completionPercent = metrics.completionPercent,
+                                        completedGoal = completed || metrics.isGoalReached,
+                                        exitReason = reason
+                                    )
+                                } else {
+                                    finish()
+                                }
                             }
                         },
                         onDismiss = { showUnlockOptions = false }
@@ -221,12 +306,11 @@ class FocusModeActivity : FragmentActivity() {
         return am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
     }
 
-    private fun releaseLockAndFinish() {
+    private fun releaseLockAndStopService() {
         runCatching {
             if (isInLockTaskMode()) stopLockTask()
         }
         FocusTimerService.stop(this)
-        finish()
     }
 
     private fun requestUnlockAuthentication(onAuthenticated: () -> Unit) {
@@ -239,7 +323,6 @@ class FocusModeActivity : FragmentActivity() {
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                // Allow fallback confirmation dialog if user cancels or device has no enrolled lock
                 if (errorCode == BiometricPrompt.ERROR_NO_BIOMETRICS ||
                     errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL ||
                     errorCode == BiometricPrompt.ERROR_HW_UNAVAILABLE ||
@@ -297,7 +380,9 @@ class FocusModeActivity : FragmentActivity() {
 @Composable
 private fun FocusModeFullScreenContent(
     focus: FocusSessionEntity?,
-    isScreenPinned: Boolean,
+    capability: FocusLockCapability,
+    breakEndMillis: Long?,
+    onShowLockInfo: () -> Unit,
     onToggleScreenPin: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -306,7 +391,7 @@ private fun FocusModeFullScreenContent(
 ) {
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(focus?.id, focus?.status) {
+    LaunchedEffect(focus?.id, focus?.status, breakEndMillis) {
         while (true) {
             nowMillis = System.currentTimeMillis()
             delay(1_000L)
@@ -317,7 +402,7 @@ private fun FocusModeFullScreenContent(
         modifier = Modifier
             .fillMaxSize()
             .background(AmoledBlack)
-            .padding(horizontal = 20.dp, vertical = 28.dp)
+            .padding(horizontal = 20.dp, vertical = 26.dp)
     ) {
         if (focus == null) {
             Column(
@@ -329,28 +414,15 @@ private fun FocusModeFullScreenContent(
                 Button(
                     onClick = onEmergencyExit,
                     colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent, contentColor = TextPrimary)
-                ) {
-                    Text("Return to Home")
-                }
+                ) { Text("Return to Home") }
             }
             return
         }
 
-        val runningDelta = if (focus.status == FocusState.ACTIVE) {
-            ((nowMillis - focus.startedAtMillis).coerceAtLeast(0L)) / 1000L
-        } else {
-            0L
-        }
-        val elapsedSec = focus.activeDurationSeconds + runningDelta
-        val remainingSec = (focus.plannedDurationSeconds - elapsedSec).coerceAtLeast(0L)
-        val fraction = if (focus.plannedDurationSeconds > 0L) {
-            (elapsedSec.toFloat() / focus.plannedDurationSeconds.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val percent = (fraction * 100f).toInt()
-        val plannedEndMillis = focus.createdAt + (focus.plannedDurationSeconds * 1000L)
-        val nextBreakMin = ((25 * 60 - (elapsedSec % (25 * 60))) / 60).coerceAtLeast(1)
+        val metrics = FocusTimerEngine.computeLiveMetrics(focus, nowMillis)
+        val cleanObjective = FocusTimerEngine.cleanDisplayObjective(focus.objective)
+        val isPrivateLock = FocusTimerEngine.isLockScreenPrivacyEnabled(focus.objective)
+        val breakRemainingSec = breakEndMillis?.let { ((it - nowMillis).coerceAtLeast(0L)) / 1000L }
 
         Column(
             modifier = Modifier
@@ -359,7 +431,7 @@ private fun FocusModeFullScreenContent(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Branding & Lock Status
+            // Top Branding & Mode A/B Status
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -368,12 +440,7 @@ private fun FocusModeFullScreenContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = PurpleAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = PurpleAccent, modifier = Modifier.size(18.dp))
                     Text(
                         text = "MYLIFE AI  |  FOCUS MODE ${if (focus.status == FocusState.PAUSED) "PAUSED" else "ACTIVE"}",
                         style = MaterialTheme.typography.labelLarge,
@@ -387,25 +454,63 @@ private fun FocusModeFullScreenContent(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = focus.objective,
+                    text = cleanObjective,
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
                 )
-                StatusPill(
-                    text = if (isScreenPinned) "Screen Lock: PINNED" else "Lock-Screen Visible Mode Active",
-                    accentColor = if (isScreenPinned) StatusSuccess else PurpleAccent
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable(onClick = onShowLockInfo)
+                ) {
+                    StatusPill(
+                        text = if (capability.isCurrentlyPinned) "Mode A: Screen Pinned" else "Mode A: App Focus Lock",
+                        accentColor = if (capability.isCurrentlyPinned) StatusSuccess else PurpleAccent
+                    )
+                    Icon(Icons.Rounded.Info, contentDescription = "Lock Info", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            // LIVE 5-MINUTE BREAK CARD (WHEN ON BREAK)
+            if (breakRemainingSec != null && focus.status == FocusState.PAUSED) {
+                Spacer(modifier = Modifier.height(12.dp))
+                AmoledCard(containerColor = PurpleContainer, borderColor = StatusWarning) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Timer, contentDescription = null, tint = StatusWarning)
+                            Column {
+                                Text("5-Minute Break Active", style = MaterialTheme.typography.titleMedium, color = StatusWarning)
+                                Text(
+                                    text = if (breakRemainingSec > 0L) {
+                                        "Break ends in ${DateTimeUtils.formatDurationSeconds(breakRemainingSec)}"
+                                    } else {
+                                        "Break complete! Ready to resume."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                        TextButton(onClick = onResume) {
+                            Text("Resume", color = StatusSuccess, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
 
             // Large High-Contrast AMOLED Progress Ring
             Box(
-                modifier = Modifier.size(230.dp),
+                modifier = Modifier.size(224.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.size(220.dp)) {
+                Canvas(modifier = Modifier.size(214.dp)) {
                     val strokeWidth = 14.dp.toPx()
                     val inset = strokeWidth / 2f
                     val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
@@ -419,9 +524,13 @@ private fun FocusModeFullScreenContent(
                         style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                     )
                     drawArc(
-                        color = if (focus.status == FocusState.PAUSED) StatusWarning else PurpleAccent,
+                        color = when {
+                            metrics.isGoalReached -> StatusSuccess
+                            focus.status == FocusState.PAUSED -> StatusWarning
+                            else -> PurpleAccent
+                        },
                         startAngle = -90f,
-                        sweepAngle = 360f * fraction,
+                        sweepAngle = 360f * metrics.progressFraction,
                         useCenter = false,
                         topLeft = Offset(inset, inset),
                         size = arcSize,
@@ -431,36 +540,36 @@ private fun FocusModeFullScreenContent(
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = DateTimeUtils.formatDurationSeconds(remainingSec),
-                        fontSize = 34.sp,
+                        text = DateTimeUtils.formatDurationSeconds(metrics.remainingSeconds),
+                        fontSize = 33.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
                     Text(
-                        text = "REMAINING",
+                        text = if (metrics.isGoalReached) "GOAL REACHED" else "REMAINING",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
+                        color = if (metrics.isGoalReached) StatusSuccess else TextSecondary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "$percent% Completed",
+                        text = "${metrics.completionPercent}% Completed",
                         style = MaterialTheme.typography.labelLarge,
                         color = PurpleAccent
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             // Detailed Live Progress Card
             AmoledCard {
                 LinearProgressIndicator(
-                    progress = { fraction },
+                    progress = { metrics.progressFraction },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(8.dp)
                         .clip(RoundedCornerShape(8.dp)),
-                    color = PurpleAccent,
+                    color = if (metrics.isGoalReached) StatusSuccess else PurpleAccent,
                     trackColor = SurfaceSecondary,
                     strokeCap = StrokeCap.Round
                 )
@@ -471,12 +580,12 @@ private fun FocusModeFullScreenContent(
                 ) {
                     MetricTile(
                         label = "Total Planned",
-                        value = DateTimeUtils.formatDurationSeconds(focus.plannedDurationSeconds),
+                        value = DateTimeUtils.formatDurationSeconds(metrics.totalPlannedSeconds),
                         modifier = Modifier.weight(1f)
                     )
                     MetricTile(
-                        label = "Completed",
-                        value = DateTimeUtils.formatDurationSeconds(elapsedSec),
+                        label = "Active Focus",
+                        value = DateTimeUtils.formatDurationSeconds(metrics.elapsedActiveSeconds),
                         modifier = Modifier.weight(1f),
                         accentColor = PurpleAccent
                     )
@@ -492,22 +601,28 @@ private fun FocusModeFullScreenContent(
                         color = TextSecondary
                     )
                     Text(
-                        text = "Target End: ${DateTimeUtils.formatMillisAsTime(plannedEndMillis)}",
+                        text = "Est. End: ${DateTimeUtils.formatMillisAsTime(metrics.estimatedEndMillis)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Next Break Countdown: $nextBreakMin min  •  Visible on Lock Screen",
+                    text = buildString {
+                        if (metrics.nextBreakCountdownMinutes > 0) {
+                            append("Next Break: ${metrics.nextBreakCountdownMinutes}m  •  ")
+                        }
+                        append("Paused: ${DateTimeUtils.formatDurationSeconds(metrics.pausedSeconds)}  •  ")
+                        append(if (isPrivateLock) "Lock Privacy: ON" else "Lock Screen: Public")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = StatusSuccess
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Controls: Pause/Resume, Screen Pin Lock, Unlock & Exit, Emergency Exit
+            // Controls
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -546,32 +661,25 @@ private fun FocusModeFullScreenContent(
                     ) {
                         Icon(Icons.Rounded.Shield, contentDescription = null, tint = PurpleAccent)
                         Text(
-                            text = if (isScreenPinned) " Unpin" else " Lock Screen",
+                            text = if (capability.isCurrentlyPinned) " Unpin" else " Pin Lock",
                             color = TextPrimary
                         )
                     }
                 }
 
-                Surface(
+                Button(
+                    onClick = onUnlockClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
                     shape = RoundedCornerShape(16.dp),
-                    color = PurpleContainer,
-                    border = BorderStroke(1.dp, PurpleAccent),
-                    modifier = Modifier.fillMaxWidth()
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PurpleAccent,
+                        contentColor = TextPrimary
+                    )
                 ) {
-                    Button(
-                        onClick = onUnlockClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PurpleAccent,
-                            contentColor = TextPrimary
-                        )
-                    ) {
-                        Icon(Icons.Rounded.LockOpen, contentDescription = null)
-                        Text("  Unlock & Exit Focus Mode", style = MaterialTheme.typography.titleMedium)
-                    }
+                    Icon(Icons.Rounded.LockOpen, contentDescription = null)
+                    Text("  Unlock & Exit Focus Mode", style = MaterialTheme.typography.titleMedium)
                 }
 
                 TextButton(
@@ -581,8 +689,89 @@ private fun FocusModeFullScreenContent(
                     Text(
                         text = "Emergency Exit",
                         style = MaterialTheme.typography.labelSmall,
-                        color = StatusError.copy(alpha = 0.8f)
+                        color = StatusError.copy(alpha = 0.85f)
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusCompletionScreen(
+    summary: FocusCompletionSummary,
+    onFinish: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AmoledBlack)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        AmoledCard(borderColor = if (summary.completedGoal) StatusSuccess else PurpleAccent) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = if (summary.completedGoal) StatusSuccess else PurpleAccent,
+                    modifier = Modifier.size(56.dp)
+                )
+                Text(
+                    text = if (summary.completedGoal) "Focus Session Completed" else "Focus Session Saved",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = summary.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PurpleAccent,
+                    textAlign = TextAlign.Center
+                )
+                StatusPill(
+                    text = "${summary.completionPercent}% Achieved • ${summary.exitReason}",
+                    accentColor = if (summary.completedGoal) StatusSuccess else StatusWarning
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MetricTile(
+                        label = "Active Focus",
+                        value = DateTimeUtils.formatDurationSeconds(summary.activeSeconds),
+                        modifier = Modifier.weight(1f),
+                        accentColor = StatusSuccess
+                    )
+                    MetricTile(
+                        label = "Paused Time",
+                        value = DateTimeUtils.formatDurationSeconds(summary.pausedSeconds),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text(
+                    text = "Planned Goal: ${DateTimeUtils.formatDurationSeconds(summary.plannedSeconds)} • Logged to Focus History",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Button(
+                    onClick = onFinish,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent, contentColor = TextPrimary)
+                ) {
+                    Text("Done • Back to MYLIFE AI", style = MaterialTheme.typography.titleMedium)
                 }
             }
         }
@@ -603,7 +792,7 @@ private fun UnlockChoiceDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "What would you like to do with your current focus session?",
+                    text = "Choose how to proceed with your current focus session:",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
@@ -611,28 +800,20 @@ private fun UnlockChoiceDialog(
                     onClick = onResume,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent, contentColor = TextPrimary)
-                ) {
-                    Text("A. Resume Focus Mode")
-                }
+                ) { Text("A. Resume Focus Mode") }
                 OutlinedButton(
                     onClick = onFiveMinBreak,
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("B. Take a 5-Minute Break (Pause)", color = StatusWarning)
-                }
+                ) { Text("B. Take a 5-Minute Break", color = StatusWarning) }
                 Button(
                     onClick = { onExitAndComplete(true) },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = StatusSuccess, contentColor = TextPrimary)
-                ) {
-                    Text("C. Complete & Exit Focus Mode")
-                }
+                ) { Text("C. Complete & Exit Focus Mode") }
                 TextButton(
                     onClick = { onExitAndComplete(false) },
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Exit Early (Save Progress)", color = StatusError)
-                }
+                ) { Text("Exit Early (Save Progress)", color = StatusError) }
             }
         },
         confirmButton = {}
