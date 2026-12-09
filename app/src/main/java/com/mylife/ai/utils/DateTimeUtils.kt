@@ -14,15 +14,29 @@ object DateTimeUtils {
         DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.getDefault())
     private val shortDateFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+    private val dayHeaderFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("EEE, d MMM", Locale.getDefault())
+    private val monthYearFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
     private val timeFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("hh:mm a", Locale.US)
 
     fun todayDateKey(): String = LocalDate.now().format(dateKeyFormatter)
 
+    fun dateKeyFor(date: LocalDate): String = date.format(dateKeyFormatter)
+
+    fun parseDateKey(dateKey: String): LocalDate =
+        runCatching { LocalDate.parse(dateKey, dateKeyFormatter) }.getOrDefault(LocalDate.now())
+
     fun dateKeyDaysAgo(days: Long): String =
         LocalDate.now().minusDays(days).format(dateKeyFormatter)
 
     fun formattedTodayDisplay(): String = LocalDate.now().format(displayDateFormatter)
+
+    fun formatDateKeyDisplay(dateKey: String): String =
+        parseDateKey(dateKey).format(dayHeaderFormatter)
+
+    fun formatMonthYear(date: LocalDate): String = date.format(monthYearFormatter)
 
     fun formatShortDate(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis)
         .atZone(ZoneId.systemDefault())
@@ -52,6 +66,30 @@ object DateTimeUtils {
         .atZone(ZoneId.systemDefault())
         .toInstant()
         .toEpochMilli()
+
+    fun timeMillisForDate(dateKey: String, hour24: Int, minute: Int): Long = parseDateKey(dateKey)
+        .atTime(hour24.coerceIn(0, 23), minute.coerceIn(0, 59))
+        .atZone(ZoneId.systemDefault())
+        .toInstant()
+        .toEpochMilli()
+
+    fun parseHourMinute(hhmm: String, fallbackHour: Int, fallbackMinute: Int): Pair<Int, Int> {
+        val parts = hhmm.trim().split(":")
+        val h = parts.getOrNull(0)?.toIntOrNull()
+        val m = parts.getOrNull(1)?.toIntOrNull()
+        return if (h != null && h in 0..23 && m != null && m in 0..59) {
+            h to m
+        } else {
+            fallbackHour to fallbackMinute
+        }
+    }
+
+    fun minutesOfDayFromMillis(epochMillis: Long): Int {
+        val time = Instant.ofEpochMilli(epochMillis)
+            .atZone(ZoneId.systemDefault())
+            .toLocalTime()
+        return time.hour * 60 + time.minute
+    }
 
     fun convert12HourTo24Hour(hour12: Int, isPm: Boolean): Int {
         val h = hour12.coerceIn(1, 12)
