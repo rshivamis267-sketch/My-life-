@@ -215,8 +215,6 @@ interface SessionDao {
     @Delete
     suspend fun deleteSession(session: StudySessionEntity)
 
-    // --- PHASE 4: HYBRID MODE SUBTASKS ---
-
     @Query("SELECT * FROM sub_tasks ORDER BY orderIndex ASC, plannedStartMillis ASC")
     fun observeAllSubTasks(): Flow<List<SubTaskEntity>>
 
@@ -275,6 +273,9 @@ interface TrackingDao {
             "ORDER BY startedAtMillis DESC LIMIT 1"
     )
     suspend fun getActiveFocusSessionOnce(): FocusSessionEntity?
+
+    @Query("SELECT * FROM focus_sessions ORDER BY createdAt DESC LIMIT :limit")
+    fun observeFocusHistory(limit: Int = 30): Flow<List<FocusSessionEntity>>
 
     @Query("SELECT * FROM daily_statistics ORDER BY dateKey DESC LIMIT :limit")
     fun observeRecentDailyStatistics(limit: Int = 7): Flow<List<DailyStatisticsEntity>>
