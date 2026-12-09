@@ -7,102 +7,91 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mylife.ai.ui.screens.home.HomeViewModel
+import com.mylife.ai.notifications.PreSessionReminderScheduler
+import com.mylife.ai.ui.components.AmoledCard
+import com.mylife.ai.ui.components.StatusPill
 import com.mylife.ai.ui.theme.PurpleAccent
 import com.mylife.ai.ui.theme.PurpleContainer
+import com.mylife.ai.ui.theme.StatusError
+import com.mylife.ai.ui.theme.StatusSuccess
+import com.mylife.ai.ui.theme.StatusWarning
 import com.mylife.ai.ui.theme.SurfaceBorder
 import com.mylife.ai.ui.theme.SurfacePrimary
 import com.mylife.ai.ui.theme.SurfaceSecondary
 import com.mylife.ai.ui.theme.TextPrimary
 import com.mylife.ai.ui.theme.TextSecondary
+import com.mylife.ai.utils.DateTimeUtils
 
-private data class MentorMessage(
-    val id: Long,
-    val fromUser: Boolean,
-    val text: String
-)
-
-private val suggestedCommands = listOf(
+private val mentorQuickCommands = listOf(
     "Plan my day",
     "Rescue my day",
     "What should I study now?",
-    "Analyze my weak areas",
+    "Why is this topic important?",
+    "Reduce today's workload",
     "Prepare my revision",
-    "Reduce today's workload"
+    "Analyze my weak areas",
+    "Optimize next week",
+    "I am behind schedule",
+    "I have only 2 hours today"
 )
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiMentorScreen(
-    homeViewModel: HomeViewModel,
-    onOpenSettings: () -> Unit
+    viewModel: AiMentorViewModel,
+    onOpenSettings: () -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
-    val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
-    val overview = homeState.overview
-
-    val messages = remember {
-        mutableStateListOf(
-            MentorMessage(
-                id = 1L,
-                fromUser = false,
-                text = "Welcome to MYLIFE AI Mentor (Phase 1 Foundation). Offline deterministic scheduling & full Mentor intelligence will be connected in Phases 5 and 8. Tap a suggested command to inspect your live local status."
-            )
-        )
-    }
+    val context = LocalContext.current
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val messages by viewModel.messages.collectAsStateWithLifecycle()
     var inputText by rememberSaveable { mutableStateOf("") }
 
-    fun submitCommand(command: String) {
-        val trimmed = command.trim()
-        if (trimmed.isEmpty()) return
-        val baseId = System.currentTimeMillis()
-        messages.add(MentorMessage(id = baseId, fromUser = true, text = trimmed))
-        val honestReply = buildString {
-            append("Received: \"$trimmed\".\n")
-            append("Live Local Snapshot -> Subjects: ${overview.totalSubjects}, ")
-            append("Topics: ${overview.totalTopics}, ")
-            append("Today's Sessions: ${overview.completedSessionsToday} completed / ${overview.pendingSessionsToday} pending, ")
-            append("Due Revisions: ${overview.dueRevisionsCount}.\n")
-            append("Full automated scheduling & reasoning engine will execute this command starting in Phases 5 & 8.")
-        }
-        messages.add(MentorMessage(id = baseId + 1, fromUser = false, text = honestReply))
-        inputText = ""
-    }
-
     Column(modifier = Modifier.fillMaxSize()) {
+        // HEADER
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -122,8 +111,8 @@ fun AiMentorScreen(
                         color = TextPrimary
                     )
                     Text(
-                        text = "Offline-first personal academic coach",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Deterministic Scheduler • Priority & Recovery Engine",
+                        style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
                 }
@@ -141,17 +130,111 @@ fun AiMentorScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // ANTI-OVERPLANNING WARNING BANNER
+            if (snapshot.overplanningAudit.isOverplanned) {
+                item {
+                    AmoledCard(borderColor = StatusWarning.copy(alpha = 0.7f)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Warning, contentDescription = null, tint = StatusWarning, modifier = Modifier.size(18.dp))
+                            Text("Anti-Overplanning Alert", style = MaterialTheme.typography.titleMedium, color = StatusWarning)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        snapshot.overplanningAudit.warnings.forEach { warn ->
+                            Text("• $warn", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        }
+                    }
+                }
+            }
+
+            // LIVE PRIORITY INTELLIGENCE CARD
+            if (snapshot.collisionResolution != null) {
+                item {
+                    val res = snapshot.collisionResolution!!
+                    AmoledCard(borderColor = PurpleAccent.copy(alpha = 0.5f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Top Priority Right Now", style = MaterialTheme.typography.labelLarge, color = PurpleAccent)
+                            StatusPill(text = "Score ${res.winner.breakdown.totalScore}/100")
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(res.winner.input.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text(res.reason, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        if (snapshot.blockedByDependency.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "${snapshot.blockedByDependency.size} topic(s) held back until prerequisite topics complete.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusWarning
+                            )
+                        }
+                    }
+                }
+            }
+
+            // INVISIBLE TIME BANK MICRO-SLOTS
+            if (snapshot.microTasks.isNotEmpty()) {
+                item {
+                    val micro = snapshot.microTasks.first()
+                    AmoledCard(borderColor = StatusSuccess.copy(alpha = 0.45f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = StatusSuccess, modifier = Modifier.size(18.dp))
+                                Text("Invisible Time Bank", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            }
+                            StatusPill(text = "${micro.availableMinutes}m gap", accentColor = StatusSuccess)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "${DateTimeUtils.formatMillisAsTime(micro.startMillis)} • ${micro.title}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                        Text(micro.reason, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.confirmScheduleMicroTask(micro) { saved, remMins, enabled ->
+                                    if (enabled) {
+                                        PreSessionReminderScheduler.schedulePreSessionReminder(
+                                            context, saved.id, saved.title, null, saved.plannedStartMillis, remMins
+                                        )
+                                    }
+                                    onShowMessage("Scheduled ${micro.suggestedMinutes}m microtask in Invisible Time Bank.")
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Fill ${micro.suggestedMinutes}m Gap", color = StatusSuccess, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+
+            // SUGGESTED COMMAND CHIPS (ALL 10 BLUEPRINT COMMANDS)
             item {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    suggestedCommands.forEach { command ->
+                    mentorQuickCommands.forEach { command ->
                         AssistChip(
-                            onClick = { submitCommand(command) },
+                            onClick = { viewModel.sendCommand(command) },
                             label = { Text(command, style = MaterialTheme.typography.labelSmall) },
                             colors = AssistChipDefaults.assistChipColors(
                                 containerColor = SurfaceSecondary,
@@ -162,6 +245,7 @@ fun AiMentorScreen(
                 }
             }
 
+            // CHAT CONVERSATION WITH CONFIRMED ACTION CARDS
             items(messages, key = { it.id }) { message ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -174,19 +258,89 @@ fun AiMentorScreen(
                             1.dp,
                             if (message.fromUser) PurpleAccent.copy(alpha = 0.5f) else SurfaceBorder
                         ),
-                        modifier = Modifier.fillMaxWidth(0.88f)
+                        modifier = Modifier.fillMaxWidth(0.92f)
                     ) {
-                        Text(
-                            text = message.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary,
-                            modifier = Modifier.padding(14.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = message.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary
+                            )
+
+                            if (message.actionApplied) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = StatusSuccess, modifier = Modifier.size(16.dp))
+                                    Text("Applied safely to timetable", style = MaterialTheme.typography.labelSmall, color = StatusSuccess)
+                                }
+                            } else {
+                                // Proposed Schedule Slots Confirmation Button
+                                if (message.proposedSlots.isNotEmpty()) {
+                                    Button(
+                                        onClick = {
+                                            viewModel.confirmApplyProposals(message.id, message.proposedSlots) { saved, remMins, enabled ->
+                                                if (enabled) {
+                                                    saved.forEach { s ->
+                                                        PreSessionReminderScheduler.schedulePreSessionReminder(
+                                                            context, s.id, s.title, null, s.plannedStartMillis, remMins
+                                                        )
+                                                    }
+                                                }
+                                                onShowMessage("Added ${saved.size} block(s) to your timetable.")
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent, contentColor = TextPrimary)
+                                    ) {
+                                        Text("Confirm & Apply Plan (${message.proposedSlots.size} block(s))")
+                                    }
+                                }
+
+                                // Time Collapse Recovery Options (A, B, C)
+                                if (message.recoveryOptions.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        message.recoveryOptions.forEach { opt ->
+                                            OutlinedButton(
+                                                onClick = {
+                                                    viewModel.confirmApplyRecovery(message.id, opt) { saved, deferred, remMins, enabled ->
+                                                        if (enabled) {
+                                                            saved.forEach { s ->
+                                                                PreSessionReminderScheduler.schedulePreSessionReminder(
+                                                                    context, s.id, s.title, null, s.plannedStartMillis, remMins
+                                                                )
+                                                            }
+                                                        }
+                                                        onShowMessage("${opt.type.label}: ${saved.size} moved, $deferred deferred.")
+                                                    }
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, PurpleAccent.copy(alpha = 0.6f))
+                                            ) {
+                                                Text(
+                                                    text = "Apply ${opt.type.label}",
+                                                    color = PurpleAccent,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
+        // BOTTOM COMMAND INPUT BAR
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -210,7 +364,15 @@ fun AiMentorScreen(
                     unfocusedTextColor = TextPrimary
                 )
             )
-            IconButton(onClick = { submitCommand(inputText) }) {
+            IconButton(
+                onClick = {
+                    val cmd = inputText.trim()
+                    if (cmd.isNotEmpty()) {
+                        viewModel.sendCommand(cmd)
+                        inputText = ""
+                    }
+                }
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Send,
                     contentDescription = "Send",
