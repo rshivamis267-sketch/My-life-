@@ -109,20 +109,7 @@ class FocusTimerService : Service() {
                 .build()
         }
 
-        val now = System.currentTimeMillis()
-        val runningDelta = if (focus.status == FocusState.ACTIVE) {
-            ((now - focus.startedAtMillis).coerceAtLeast(0L)) / 1000L
-        } else {
-            0L
-        }
-        val elapsedSec = focus.activeDurationSeconds + runningDelta
-        val remainingSec = (focus.plannedDurationSeconds - elapsedSec).coerceAtLeast(0L)
-        val percent = if (focus.plannedDurationSeconds > 0L) {
-            ((elapsedSec.toFloat() / focus.plannedDurationSeconds.toFloat()) * 100f).toInt().coerceIn(0, 100)
-        } else {
-            0
-        }
-
+        val metrics = FocusTimerEngine.computeLiveMetrics(focus, System.currentTimeMillis())
         val statusLabel = if (focus.status == FocusState.PAUSED) "PAUSED" else "ACTIVE"
         val toggleAction = if (focus.status == FocusState.PAUSED) ACTION_RESUME else ACTION_PAUSE
         val toggleLabel = if (focus.status == FocusState.PAUSED) "Resume" else "Pause"
@@ -135,28 +122,53 @@ class FocusTimerService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val summaryLine = "${focus.title} • Remaining ${DateTimeUtils.formatDurationSeconds(remainingSec)} ($percent%)"
+        val hidePrivateOnLockScreen = FocusTimerEngine.isLockScreenPrivacyEnabled(focus.objective)
+        val nextBreakLine = if (metrics.nextBreakCountdownMinutes > 0) {
+            "\nNext Break: ${metrics.nextBreakCountdownMinutes} min"
+        } else ""
+
+        val summaryLine = "${focus.title} • Remaining ${DateTimeUtils.formatDurationSeconds(metrics.remainingSeconds)} (${metrics.completionPercent}%)"
         val detailedText = buildString {
-            append("Topic: ${focus.title}\n")
-            append("Total: ${DateTimeUtils.formatDurationSeconds(focus.plannedDurationSeconds)}  |  Progress: $percent%\n")
-            append("Elapsed: ${DateTimeUtils.formatDurationSeconds(elapsedSec)}  |  Remaining: ${DateTimeUtils.formatDurationSeconds(remainingSec)}")
+            append("Focus: ${focus.title}\n")
+            append("Total: ${DateTimeUtils.formatDurationSeconds(metrics.totalPlannedSeconds)}  |  Progress: ${metrics.completionPercent}%\n")
+            append("Elapsed: ${DateTimeUtils.formatDurationSeconds(metrics.elapsedActiveSeconds)}  |  Remaining: ${DateTimeUtils.formatDurationSeconds(metrics.remainingSeconds)}")
+            append(nextBreakLine)
         }
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("MYLIFE AI | Focus Mode $statusLabel")
             .setContentText(summaryLine)
             .setStyle(NotificationCompat.BigTextStyle().bigText(detailedText))
-            .setProgress(100, percent, false)
+            .setProgress(100, metrics.completionPercent, false)
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openPendingIntent)
             .addAction(0, toggleLabel, togglePendingIntent)
             .addAction(0, "Open / Unlock", openPendingIntent)
-            .build()
+
+        if (hidePrivateOnLockScreen) {
+            val publicSafe = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("MYLIFE AI | Focus Mode $statusLabel")
+                .setContentText(
+                    "Remaining ${DateTimeUtils.formatDurationSeconds(metrics.remainingSeconds)} • ${metrics.completionPercent}% completed"
+                )
+                .setProgress(100, metrics.completionPercent, false)
+                .setSilent(true)
+                .setOnlyAlertOnce(true)
+                .build()
+
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicSafe)
+        } else {
+            builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        }
+
+        return builder.build()
     }
 
     private fun createNotificationChannel() {
