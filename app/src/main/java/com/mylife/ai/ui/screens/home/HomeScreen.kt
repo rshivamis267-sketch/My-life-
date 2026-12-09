@@ -72,6 +72,7 @@ import com.mylife.ai.domain.model.EnrichedSessionItem
 import com.mylife.ai.domain.model.FocusState
 import com.mylife.ai.domain.model.SessionStatus
 import com.mylife.ai.focus.FocusModeActivity
+import com.mylife.ai.focus.FocusTimerEngine
 import com.mylife.ai.focus.FocusTimerService
 import com.mylife.ai.ui.components.AmoledCard
 import com.mylife.ai.ui.components.EmptyStateCard
@@ -119,6 +120,7 @@ fun HomeScreen(
     var showRevisionQueueDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showFocusSetupDialog by remember { mutableStateOf(false) }
+    var showFocusHistoryDialog by remember { mutableStateOf(false) }
     var selectedSessionId by remember { mutableStateOf<Long?>(null) }
     var pendingFocusLaunch by remember { mutableStateOf<PendingFocusLaunch?>(null) }
 
@@ -327,7 +329,11 @@ fun HomeScreen(
         // 7. QUICK ACTIONS
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(title = "Quick Actions")
+                SectionHeader(
+                    title = "Quick Actions",
+                    actionLabel = "Focus History",
+                    onActionClick = { showFocusHistoryDialog = true }
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -622,10 +628,16 @@ fun HomeScreen(
                 viewModel.skipSession(selectedSession.id, onShowMessage)
             },
             onStartFocus = {
+                val encoded = FocusTimerEngine.encodeSessionObjective(
+                    userObjective = selectedSession.subjectName?.let { "Focused study on $it" }
+                        ?: "Deep uninterrupted study",
+                    breakIntervalMinutes = 25,
+                    interruptionPolicy = "Emergency Only",
+                    hideDetailsOnLockScreen = false
+                )
                 val req = PendingFocusLaunch(
                     title = selectedSession.title,
-                    objective = selectedSession.subjectName?.let { "Focused study on $it" }
-                        ?: "Deep uninterrupted study",
+                    objective = encoded,
                     durationMinutes = selectedSession.plannedDurationMinutes,
                     studySessionId = selectedSession.id,
                     pinScreen = true
@@ -671,12 +683,19 @@ fun HomeScreen(
             ?: "Deep Study Session"
         FocusSetupDialog(
             defaultTitle = defaultTitle,
-            onLaunchFocus = { title, objective, durationMin, pinScreen ->
+            subjectNames = dashboard.subjectNames,
+            focusHistoryCount = state.focusHistory.size,
+            defaultSilenceAlerts = settings.focusSilenceNotifications,
+            onOpenHistory = {
+                showFocusSetupDialog = false
+                showFocusHistoryDialog = true
+            },
+            onLaunchFocus = { title, encodedObjective, durationMin, pinScreen ->
                 showFocusSetupDialog = false
                 startFocusWithPermissionCheck(
                     PendingFocusLaunch(
                         title = title,
-                        objective = objective,
+                        objective = encodedObjective,
                         durationMinutes = durationMin,
                         studySessionId = dashboard.activeSession?.id,
                         pinScreen = pinScreen
@@ -684,6 +703,13 @@ fun HomeScreen(
                 )
             },
             onDismiss = { showFocusSetupDialog = false }
+        )
+    }
+
+    if (showFocusHistoryDialog) {
+        FocusHistoryDialog(
+            history = state.focusHistory,
+            onDismiss = { showFocusHistoryDialog = false }
         )
     }
 }
@@ -945,9 +971,7 @@ private fun CurrentOrNextSessionCard(
                     onClick = onOpenFocus,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Focus Mode", color = TextPrimary)
-                }
+                ) { Text("Focus Mode", color = TextPrimary) }
             }
         }
     } else {
