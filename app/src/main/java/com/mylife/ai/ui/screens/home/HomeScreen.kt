@@ -106,6 +106,7 @@ private data class PendingFocusLaunch(
 fun HomeScreen(
     viewModel: HomeViewModel,
     onOpenSettings: () -> Unit,
+    onOpenRevisions: () -> Unit,
     onNavigateToTab: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -117,7 +118,6 @@ fun HomeScreen(
     var showAddSessionDialog by remember { mutableStateOf(false) }
     var showAddTopicDialog by remember { mutableStateOf(false) }
     var topicDialogDefaultRevOffset by remember { mutableStateOf<Int?>(0) }
-    var showRevisionQueueDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showFocusSetupDialog by remember { mutableStateOf(false) }
     var showFocusHistoryDialog by remember { mutableStateOf(false) }
@@ -366,9 +366,9 @@ fun HomeScreen(
                 ) {
                     QuickActionTile(
                         icon = Icons.Rounded.History,
-                        label = "Quick Revision",
+                        label = "Revision Hub",
                         modifier = Modifier.weight(1f),
-                        onClick = { showRevisionQueueDialog = true }
+                        onClick = onOpenRevisions
                     )
                     QuickActionTile(
                         icon = Icons.Rounded.Refresh,
@@ -421,7 +421,7 @@ fun HomeScreen(
                             onClick = {
                                 when {
                                     rec.relatedSessionId != null -> selectedSessionId = rec.relatedSessionId
-                                    rec.relatedRevisionId != null -> showRevisionQueueDialog = true
+                                    rec.relatedRevisionId != null -> onOpenRevisions()
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -444,17 +444,17 @@ fun HomeScreen(
             }
         }
 
-        // 6. REVISION ALERT CARD
+        // 6. REVISION ALERT CARD (OPENS FULL PHASE 7 REVISION HUB)
         item {
             val rev = dashboard.revisionAlert
             AmoledCard(
-                modifier = Modifier.clickable { showRevisionQueueDialog = true }
+                modifier = Modifier.clickable { onOpenRevisions() }
             ) {
                 SectionHeader(
                     title = "Revision Alert",
-                    subtitle = "${rev.totalWaitingCount} topic(s) waiting in queue",
-                    actionLabel = "Open Queue",
-                    onActionClick = { showRevisionQueueDialog = true }
+                    subtitle = "${rev.totalWaitingCount} topic(s) waiting in spaced queue",
+                    actionLabel = "Open Hub",
+                    onActionClick = onOpenRevisions
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
@@ -649,19 +649,6 @@ fun HomeScreen(
                 selectedSessionId = null
                 viewModel.deleteSession(selectedSession.id, onShowMessage)
             }
-        )
-    }
-
-    if (showRevisionQueueDialog) {
-        RevisionQueueDialog(
-            revisions = dashboard.pendingRevisions,
-            onAddRevisionTopic = {
-                showRevisionQueueDialog = false
-                topicDialogDefaultRevOffset = 0
-                showAddTopicDialog = true
-            },
-            onCompleteRevision = { id -> viewModel.completeRevision(id, onShowMessage) },
-            onDismiss = { showRevisionQueueDialog = false }
         )
     }
 
