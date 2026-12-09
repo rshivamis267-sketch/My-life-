@@ -39,7 +39,7 @@ import com.mylife.ai.data.database.entity.UserSettingsEntity
         UserSettingsEntity::class,
         DailyStatisticsEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -122,6 +122,12 @@ abstract class MyLifeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE topics ADD COLUMN prerequisiteTopicId INTEGER")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MyLifeDatabase? = null
 
@@ -132,7 +138,7 @@ abstract class MyLifeDatabase : RoomDatabase() {
                     MyLifeDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
