@@ -109,6 +109,7 @@ data class EnrichedSessionItem(
     val actualStartMillis: Long?,
     val actualEndMillis: Long?,
     val actualDurationMinutes: Int,
+    val actualDurationSeconds: Long = 0L,
     val status: SessionStatus,
     val notes: String
 )
