@@ -45,6 +45,32 @@ enum class FocusState {
     EXITED_EARLY
 }
 
+enum class NoteCategory(val label: String) {
+    GENERAL_NOTE("Text Note"),
+    IMPORTANT_FACT("Important Fact"),
+    FORMULA("Formula"),
+    DIFFICULT_POINT("Difficult Point"),
+    MISTAKE_NOTE("Mistake"),
+    EXAM_TRICK("Exam Trick")
+}
+
+enum class MistakeType(val label: String) {
+    CONCEPTUAL_ERROR("Conceptual Error"),
+    MEMORY_ERROR("Memory Error"),
+    CALCULATION_ERROR("Calculation Error"),
+    CARELESSNESS("Carelessness"),
+    MISREADING_QUESTION("Misreading Question"),
+    TIME_MANAGEMENT_ERROR("Time Management Error")
+}
+
+enum class TopicMasteryLevel(val label: String) {
+    NOT_STARTED("Not Started"),
+    WEAK("Weak"),
+    LEARNING("In Progress"),
+    STRONG("Strong"),
+    MASTERED("Mastered")
+}
+
 data class HomeOverview(
     val plannedMinutesToday: Int = 0,
     val actualMinutesToday: Int = 0,
@@ -148,4 +174,136 @@ data class HomeDashboardData(
     val dailyInsights: List<String> = emptyList(),
     val subjectNames: List<String> = emptyList(),
     val hasAnyStudyData: Boolean = false
+)
+
+// --- PHASE 3: STUDY MANAGEMENT DOMAIN MODELS ---
+
+data class TopicMasterySummary(
+    val overallScore: Int,
+    val level: TopicMasteryLevel
+)
+
+data class SubjectStatsItem(
+    val id: Long,
+    val name: String,
+    val colorHex: String,
+    val examImportance: Int,
+    val personalWeakness: Int,
+    val targetCompletionMillis: Long?,
+    val examTags: String,
+    val orderIndex: Int,
+    val totalChapters: Int,
+    val completedChapters: Int,
+    val totalParts: Int,
+    val totalTopics: Int,
+    val completedTopics: Int,
+    val actualStudyMinutes: Int,
+    val pendingRevisions: Int,
+    val unresolvedMistakes: Int
+)
+
+data class ChapterStatsItem(
+    val id: Long,
+    val subjectId: Long,
+    val name: String,
+    val orderIndex: Int,
+    val isCompleted: Boolean,
+    val totalParts: Int,
+    val totalTopics: Int,
+    val completedTopics: Int
+)
+
+data class PartStatsItem(
+    val id: Long,
+    val chapterId: Long,
+    val subjectId: Long,
+    val name: String,
+    val orderIndex: Int,
+    val isCompleted: Boolean,
+    val totalTopics: Int,
+    val completedTopics: Int
+)
+
+data class TopicItemModel(
+    val id: Long,
+    val partId: Long,
+    val chapterId: Long,
+    val subjectId: Long,
+    val subjectName: String,
+    val chapterName: String,
+    val partName: String,
+    val title: String,
+    val understandingScore: Int,
+    val recallScore: Int,
+    val practiceScore: Int,
+    val retentionScore: Int,
+    val difficultyLevel: Int,
+    val totalTimeSpentMinutes: Int,
+    val practiceQuestionsSolved: Int,
+    val isCompleted: Boolean,
+    val lastStudiedAt: Long?,
+    val nextRevisionAt: Long?,
+    val orderIndex: Int,
+    val mastery: TopicMasterySummary,
+    val notesCount: Int,
+    val completedRevisionsCount: Int,
+    val pendingRevisionsCount: Int
+)
+
+data class StudyNoteItem(
+    val id: Long,
+    val subjectId: Long,
+    val chapterId: Long?,
+    val topicId: Long,
+    val topicTitle: String,
+    val subjectName: String,
+    val category: NoteCategory,
+    val title: String,
+    val content: String,
+    val updatedAt: Long
+)
+
+data class MistakeLogItem(
+    val id: Long,
+    val subjectId: Long,
+    val chapterId: Long?,
+    val topicId: Long?,
+    val subjectName: String,
+    val chapterName: String?,
+    val topicTitle: String?,
+    val mistakeType: MistakeType,
+    val description: String,
+    val correctExplanation: String,
+    val repetitionCount: Int,
+    val isResolved: Boolean,
+    val createdAt: Long
+)
+
+data class TopicRevisionHistoryItem(
+    val id: Long,
+    val revisionStep: Int,
+    val dueAtMillis: Long,
+    val completedAtMillis: Long?,
+    val isCompleted: Boolean,
+    val recallRating: RecallRating?
+)
+
+data class GlobalStudySearchResult(
+    val matchType: String,
+    val title: String,
+    val subtitle: String,
+    val subjectId: Long,
+    val chapterId: Long? = null,
+    val partId: Long? = null,
+    val topicId: Long? = null
+)
+
+data class StudyVaultData(
+    val subjects: List<SubjectStatsItem> = emptyList(),
+    val chapters: List<ChapterStatsItem> = emptyList(),
+    val parts: List<PartStatsItem> = emptyList(),
+    val topics: List<TopicItemModel> = emptyList(),
+    val notes: List<StudyNoteItem> = emptyList(),
+    val mistakes: List<MistakeLogItem> = emptyList(),
+    val revisionHistoryByTopic: Map<Long, List<TopicRevisionHistoryItem>> = emptyMap()
 )
