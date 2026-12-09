@@ -29,7 +29,7 @@ class MyLifeViewModelFactory(
             modelClass.isAssignableFrom(RevisionViewModel::class.java) ->
                 RevisionViewModel(container.revisionRepository) as T
             modelClass.isAssignableFrom(ProgressViewModel::class.java) ->
-                ProgressViewModel(container.repository) as T
+                ProgressViewModel(container.repository, container.analyticsRepository) as T
             modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
                 SettingsViewModel(container.repository) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
