@@ -9,7 +9,9 @@ import androidx.room.Update
 import com.mylife.ai.data.database.entity.ChapterEntity
 import com.mylife.ai.data.database.entity.DailyStatisticsEntity
 import com.mylife.ai.data.database.entity.FocusSessionEntity
+import com.mylife.ai.data.database.entity.MistakeLogEntity
 import com.mylife.ai.data.database.entity.RevisionTaskEntity
+import com.mylife.ai.data.database.entity.StudyNoteEntity
 import com.mylife.ai.data.database.entity.StudyPartEntity
 import com.mylife.ai.data.database.entity.StudySessionEntity
 import com.mylife.ai.data.database.entity.SubjectEntity
@@ -25,8 +27,17 @@ interface StudyDao {
     @Query("SELECT * FROM chapters ORDER BY orderIndex ASC, createdAt ASC")
     fun observeChapters(): Flow<List<ChapterEntity>>
 
-    @Query("SELECT * FROM topics ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM study_parts ORDER BY orderIndex ASC, createdAt ASC")
+    fun observeStudyParts(): Flow<List<StudyPartEntity>>
+
+    @Query("SELECT * FROM topics ORDER BY orderIndex ASC, createdAt ASC")
     fun observeTopics(): Flow<List<TopicEntity>>
+
+    @Query("SELECT * FROM study_notes ORDER BY updatedAt DESC")
+    fun observeAllNotes(): Flow<List<StudyNoteEntity>>
+
+    @Query("SELECT * FROM weakness_mistakes ORDER BY isResolved ASC, repetitionCount DESC, updatedAt DESC")
+    fun observeAllMistakes(): Flow<List<MistakeLogEntity>>
 
     @Query("SELECT COUNT(*) FROM subjects")
     fun observeSubjectCount(): Flow<Int>
@@ -43,8 +54,47 @@ interface StudyDao {
     @Query("SELECT COUNT(*) FROM topics WHERE isCompleted = 1")
     fun observeCompletedTopicCount(): Flow<Int>
 
+    @Query("SELECT * FROM subjects WHERE id = :id LIMIT 1")
+    suspend fun getSubjectById(id: Long): SubjectEntity?
+
+    @Query("SELECT * FROM chapters WHERE id = :id LIMIT 1")
+    suspend fun getChapterById(id: Long): ChapterEntity?
+
+    @Query("SELECT * FROM study_parts WHERE id = :id LIMIT 1")
+    suspend fun getPartById(id: Long): StudyPartEntity?
+
+    @Query("SELECT * FROM topics WHERE id = :id LIMIT 1")
+    suspend fun getTopicById(id: Long): TopicEntity?
+
+    @Query("SELECT * FROM study_notes WHERE id = :id LIMIT 1")
+    suspend fun getNoteById(id: Long): StudyNoteEntity?
+
+    @Query("SELECT * FROM weakness_mistakes WHERE id = :id LIMIT 1")
+    suspend fun getMistakeById(id: Long): MistakeLogEntity?
+
+    @Query("SELECT * FROM subjects ORDER BY orderIndex ASC, createdAt ASC")
+    suspend fun getSubjectsOrdered(): List<SubjectEntity>
+
+    @Query("SELECT * FROM chapters WHERE subjectId = :subjectId ORDER BY orderIndex ASC, createdAt ASC")
+    suspend fun getChaptersForSubjectOrdered(subjectId: Long): List<ChapterEntity>
+
+    @Query("SELECT * FROM study_parts WHERE chapterId = :chapterId ORDER BY orderIndex ASC, createdAt ASC")
+    suspend fun getPartsForChapterOrdered(chapterId: Long): List<StudyPartEntity>
+
+    @Query("SELECT * FROM topics WHERE partId = :partId ORDER BY orderIndex ASC, createdAt ASC")
+    suspend fun getTopicsForPartOrdered(partId: Long): List<TopicEntity>
+
     @Query("SELECT * FROM subjects WHERE LOWER(name) = LOWER(:name) LIMIT 1")
     suspend fun findSubjectByName(name: String): SubjectEntity?
+
+    @Query("SELECT * FROM chapters WHERE subjectId = :subjectId AND LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun findChapterByName(subjectId: Long, name: String): ChapterEntity?
+
+    @Query("SELECT * FROM study_parts WHERE chapterId = :chapterId AND LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun findPartByName(chapterId: Long, name: String): StudyPartEntity?
+
+    @Query("SELECT * FROM topics WHERE partId = :partId AND LOWER(title) = LOWER(:title) LIMIT 1")
+    suspend fun findTopicByTitle(partId: Long, title: String): TopicEntity?
 
     @Query("SELECT * FROM chapters WHERE subjectId = :subjectId ORDER BY orderIndex ASC LIMIT 1")
     suspend fun findFirstChapterForSubject(subjectId: Long): ChapterEntity?
@@ -55,18 +105,63 @@ interface StudyDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSubject(subject: SubjectEntity): Long
 
+    @Update
+    suspend fun updateSubject(subject: SubjectEntity)
+
+    @Delete
+    suspend fun deleteSubject(subject: SubjectEntity)
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertChapter(chapter: ChapterEntity): Long
+
+    @Update
+    suspend fun updateChapter(chapter: ChapterEntity)
+
+    @Delete
+    suspend fun deleteChapter(chapter: ChapterEntity)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertStudyPart(part: StudyPartEntity): Long
 
+    @Update
+    suspend fun updateStudyPart(part: StudyPartEntity)
+
+    @Delete
+    suspend fun deleteStudyPart(part: StudyPartEntity)
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTopic(topic: TopicEntity): Long
+
+    @Update
+    suspend fun updateTopic(topic: TopicEntity)
+
+    @Delete
+    suspend fun deleteTopic(topic: TopicEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNote(note: StudyNoteEntity): Long
+
+    @Update
+    suspend fun updateNote(note: StudyNoteEntity)
+
+    @Delete
+    suspend fun deleteNote(note: StudyNoteEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMistake(mistake: MistakeLogEntity): Long
+
+    @Update
+    suspend fun updateMistake(mistake: MistakeLogEntity)
+
+    @Delete
+    suspend fun deleteMistake(mistake: MistakeLogEntity)
 }
 
 @Dao
 interface SessionDao {
+    @Query("SELECT * FROM study_sessions ORDER BY plannedStartMillis DESC")
+    fun observeAllSessions(): Flow<List<StudySessionEntity>>
+
     @Query("SELECT * FROM study_sessions WHERE dateKey = :dateKey ORDER BY plannedStartMillis ASC")
     fun observeSessionsForDate(dateKey: String): Flow<List<StudySessionEntity>>
 
@@ -122,6 +217,9 @@ interface SessionDao {
 
 @Dao
 interface TrackingDao {
+    @Query("SELECT * FROM revision_tasks ORDER BY dueAtMillis ASC")
+    fun observeAllRevisions(): Flow<List<RevisionTaskEntity>>
+
     @Query("SELECT COUNT(*) FROM revision_tasks WHERE isCompleted = 0 AND dueAtMillis <= :endOfTodayMillis")
     fun observeDueRevisionCount(endOfTodayMillis: Long): Flow<Int>
 
@@ -130,6 +228,9 @@ interface TrackingDao {
 
     @Query("SELECT * FROM revision_tasks WHERE id = :id LIMIT 1")
     suspend fun getRevisionById(id: Long): RevisionTaskEntity?
+
+    @Query("SELECT COUNT(*) FROM revision_tasks WHERE topicId = :topicId AND isCompleted = 0")
+    suspend fun countPendingRevisionsForTopic(topicId: Long): Int
 
     @Query("SELECT COUNT(*) FROM revision_tasks")
     fun observeTotalRevisionCount(): Flow<Int>
