@@ -22,4 +22,5 @@ enum class TopLevelDestination(
 
 object AppRoutes {
     const val SETTINGS = "settings"
+    const val REVISIONS = "revisions"
 }
