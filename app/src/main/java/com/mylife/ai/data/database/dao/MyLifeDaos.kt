@@ -15,6 +15,7 @@ import com.mylife.ai.data.database.entity.StudyNoteEntity
 import com.mylife.ai.data.database.entity.StudyPartEntity
 import com.mylife.ai.data.database.entity.StudySessionEntity
 import com.mylife.ai.data.database.entity.SubjectEntity
+import com.mylife.ai.data.database.entity.SubTaskEntity
 import com.mylife.ai.data.database.entity.TopicEntity
 import com.mylife.ai.data.database.entity.UserSettingsEntity
 import kotlinx.coroutines.flow.Flow
@@ -159,7 +160,7 @@ interface StudyDao {
 
 @Dao
 interface SessionDao {
-    @Query("SELECT * FROM study_sessions ORDER BY plannedStartMillis DESC")
+    @Query("SELECT * FROM study_sessions ORDER BY plannedStartMillis ASC")
     fun observeAllSessions(): Flow<List<StudySessionEntity>>
 
     @Query("SELECT * FROM study_sessions WHERE dateKey = :dateKey ORDER BY plannedStartMillis ASC")
@@ -213,6 +214,29 @@ interface SessionDao {
 
     @Delete
     suspend fun deleteSession(session: StudySessionEntity)
+
+    // --- PHASE 4: HYBRID MODE SUBTASKS ---
+
+    @Query("SELECT * FROM sub_tasks ORDER BY orderIndex ASC, plannedStartMillis ASC")
+    fun observeAllSubTasks(): Flow<List<SubTaskEntity>>
+
+    @Query("SELECT * FROM sub_tasks WHERE sessionId = :sessionId ORDER BY orderIndex ASC, plannedStartMillis ASC")
+    suspend fun getSubTasksForSessionOnce(sessionId: Long): List<SubTaskEntity>
+
+    @Query("SELECT * FROM sub_tasks WHERE id = :id LIMIT 1")
+    suspend fun getSubTaskById(id: Long): SubTaskEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSubTask(subTask: SubTaskEntity): Long
+
+    @Update
+    suspend fun updateSubTask(subTask: SubTaskEntity)
+
+    @Delete
+    suspend fun deleteSubTask(subTask: SubTaskEntity)
+
+    @Query("DELETE FROM sub_tasks WHERE sessionId = :sessionId")
+    suspend fun deleteSubTasksForSession(sessionId: Long)
 }
 
 @Dao
