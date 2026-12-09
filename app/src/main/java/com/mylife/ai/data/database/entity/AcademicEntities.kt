@@ -4,6 +4,8 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.mylife.ai.domain.model.MistakeType
+import com.mylife.ai.domain.model.NoteCategory
 
 @Entity(
     tableName = "subjects",
@@ -20,6 +22,7 @@ data class SubjectEntity(
     val examImportance: Int = 50,
     val personalWeakness: Int = 50,
     val targetCompletionMillis: Long? = null,
+    val examTags: String = "",
     val orderIndex: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
@@ -123,6 +126,91 @@ data class TopicEntity(
     val lastStudiedAt: Long? = null,
     val nextRevisionAt: Long? = null,
     val orderIndex: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "study_notes",
+    foreignKeys = [
+        ForeignKey(
+            entity = SubjectEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["subjectId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = ChapterEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["chapterId"],
+            onDelete = ForeignKey.SET_NULL
+        ),
+        ForeignKey(
+            entity = TopicEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["topicId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["subjectId"]),
+        Index(value = ["chapterId"]),
+        Index(value = ["topicId"]),
+        Index(value = ["category"])
+    ]
+)
+data class StudyNoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val subjectId: Long,
+    val chapterId: Long? = null,
+    val topicId: Long,
+    val category: NoteCategory = NoteCategory.GENERAL_NOTE,
+    val title: String,
+    val content: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "weakness_mistakes",
+    foreignKeys = [
+        ForeignKey(
+            entity = SubjectEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["subjectId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = ChapterEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["chapterId"],
+            onDelete = ForeignKey.SET_NULL
+        ),
+        ForeignKey(
+            entity = TopicEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["topicId"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
+    indices = [
+        Index(value = ["subjectId"]),
+        Index(value = ["chapterId"]),
+        Index(value = ["topicId"]),
+        Index(value = ["mistakeType"]),
+        Index(value = ["isResolved"])
+    ]
+)
+data class MistakeLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val subjectId: Long,
+    val chapterId: Long? = null,
+    val topicId: Long? = null,
+    val mistakeType: MistakeType = MistakeType.CONCEPTUAL_ERROR,
+    val description: String,
+    val correctExplanation: String = "",
+    val repetitionCount: Int = 1,
+    val isResolved: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
