@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -51,7 +52,6 @@ import com.mylife.ai.ui.components.AmoledCard
 import com.mylife.ai.ui.components.StatusPill
 import com.mylife.ai.ui.theme.PurpleAccent
 import com.mylife.ai.ui.theme.PurpleContainer
-import com.mylife.ai.ui.theme.StatusError
 import com.mylife.ai.ui.theme.StatusSuccess
 import com.mylife.ai.ui.theme.StatusWarning
 import com.mylife.ai.ui.theme.SurfaceBorder
@@ -70,8 +70,10 @@ private val mentorQuickCommands = listOf(
     "Prepare my revision",
     "Analyze my weak areas",
     "Optimize next week",
-    "I am behind schedule",
-    "I have only 2 hours today"
+    "Show my missed sessions",
+    "Show my weakest topics",
+    "I have only 2 hours today",
+    "I could not follow yesterday's timetable"
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -83,7 +85,9 @@ fun AiMentorScreen(
 ) {
     val context = LocalContext.current
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val coach by viewModel.coachState.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val actionHistory by viewModel.actionHistory.collectAsStateWithLifecycle()
     var inputText by rememberSaveable { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -97,32 +101,30 @@ fun AiMentorScreen(
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = PurpleAccent
-                )
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = PurpleAccent)
                 Column {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("AI Mentor", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
+                        StatusPill(
+                            text = if (coach.isCloudAiConfigured) "Hybrid AI" else "Offline",
+                            accentColor = if (coach.isCloudAiConfigured) StatusSuccess else PurpleAccent
+                        )
+                    }
                     Text(
-                        text = "AI Mentor",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "Deterministic Scheduler • Priority & Recovery Engine",
+                        text = "Deterministic Scheduler • Coach & Recovery Engine",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
                 }
             }
             IconButton(onClick = onOpenSettings) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Settings",
-                    tint = TextPrimary
-                )
+                Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = TextPrimary)
             }
         }
 
@@ -152,35 +154,62 @@ fun AiMentorScreen(
                 }
             }
 
-            // LIVE PRIORITY INTELLIGENCE CARD
-            if (snapshot.collisionResolution != null) {
+            // A. ANTI-PROCRASTINATION 5-MIN PROTOCOL CARD
+            if (coach.antiProcrastinationNudges.isNotEmpty()) {
                 item {
-                    val res = snapshot.collisionResolution!!
-                    AmoledCard(borderColor = PurpleAccent.copy(alpha = 0.5f)) {
+                    val nudge = coach.antiProcrastinationNudges.first()
+                    AmoledCard(borderColor = PurpleAccent.copy(alpha = 0.65f)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Top Priority Right Now", style = MaterialTheme.typography.labelLarge, color = PurpleAccent)
-                            StatusPill(text = "Score ${res.winner.breakdown.totalScore}/100")
+                            Text("Anti-Procrastination 5-Min Starter", style = MaterialTheme.typography.labelLarge, color = PurpleAccent)
+                            StatusPill(text = "Break Inertia")
                         }
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(res.winner.input.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                        Text(res.reason, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                        if (snapshot.blockedByDependency.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "${snapshot.blockedByDependency.size} topic(s) held back until prerequisite topics complete.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = StatusWarning
-                            )
+                        Text(nudge.fiveMinuteStarter, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text(nudge.reason, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    }
+                }
+            }
+
+            // B. DOMINO EFFECT PREDICTOR ALERT
+            if (coach.dominoSummary != null) {
+                item {
+                    AmoledCard(borderColor = StatusWarning.copy(alpha = 0.55f)) {
+                        Text("Domino Effect Predictor", style = MaterialTheme.typography.labelLarge, color = StatusWarning)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(coach.dominoSummary!!, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                    }
+                }
+            }
+
+            // C. TOMORROW PROTECTION SYSTEM + D. REGRET MINIMIZER
+            if (coach.tomorrowProtection != null || coach.regretMinimizer != null) {
+                item {
+                    AmoledCard {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = PurpleAccent, modifier = Modifier.size(18.dp))
+                            Text("Coach Protection & Regret Minimizer", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        }
+                        coach.tomorrowProtection?.let { tp ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text("Tomorrow (${tp.tomorrowDateKey}): ${tp.recommendation}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        }
+                        coach.regretMinimizer?.let { rm ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text("If time is tight: ${rm.title}", style = MaterialTheme.typography.labelLarge, color = PurpleAccent)
+                            Text(rm.reason, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         }
                     }
                 }
             }
 
-            // INVISIBLE TIME BANK MICRO-SLOTS
+            // F. INVISIBLE TIME BANK MICRO-SLOTS
             if (snapshot.microTasks.isNotEmpty()) {
                 item {
                     val micro = snapshot.microTasks.first()
@@ -226,7 +255,7 @@ fun AiMentorScreen(
                 }
             }
 
-            // SUGGESTED COMMAND CHIPS (ALL 10 BLUEPRINT COMMANDS)
+            // ALL 12 MENTOR COMMAND CHIPS
             item {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -245,7 +274,20 @@ fun AiMentorScreen(
                 }
             }
 
-            // CHAT CONVERSATION WITH CONFIRMED ACTION CARDS
+            // RECENT CONFIRMED ACTION HISTORY (IF ANY)
+            if (actionHistory.isNotEmpty()) {
+                item {
+                    AmoledCard {
+                        Text("Confirmed Mentor Action History (${actionHistory.size})", style = MaterialTheme.typography.labelLarge, color = StatusSuccess)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        actionHistory.take(3).forEach { entry ->
+                            Text("✓ $entry", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                    }
+                }
+            }
+
+            // CHAT TIMELINE WITH CONFIRMED ACTION CARDS
             items(messages, key = { it.id }) { message ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -276,10 +318,9 @@ fun AiMentorScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = StatusSuccess, modifier = Modifier.size(16.dp))
-                                    Text("Applied safely to timetable", style = MaterialTheme.typography.labelSmall, color = StatusSuccess)
+                                    Text("Confirmed & applied safely", style = MaterialTheme.typography.labelSmall, color = StatusSuccess)
                                 }
                             } else {
-                                // Proposed Schedule Slots Confirmation Button
                                 if (message.proposedSlots.isNotEmpty()) {
                                     Button(
                                         onClick = {
@@ -302,7 +343,6 @@ fun AiMentorScreen(
                                     }
                                 }
 
-                                // Time Collapse Recovery Options (A, B, C)
                                 if (message.recoveryOptions.isNotEmpty()) {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         message.recoveryOptions.forEach { opt ->
@@ -373,11 +413,7 @@ fun AiMentorScreen(
                     }
                 }
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                    contentDescription = "Send",
-                    tint = PurpleAccent
-                )
+                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = PurpleAccent)
             }
         }
     }
