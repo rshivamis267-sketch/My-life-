@@ -41,6 +41,10 @@
                 android:value="Active study focus session timer and lock-screen status" />
         </service>
 
+        <receiver
+            android:name=".notifications.PreSessionReminderReceiver"
+            android:exported="false" />
+
     </application>
 
 </manifest>
