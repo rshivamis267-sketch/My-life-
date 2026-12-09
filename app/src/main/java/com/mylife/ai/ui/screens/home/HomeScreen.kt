@@ -175,7 +175,14 @@ fun HomeScreen(
     val needsLiveClock = dashboard.activeSession?.status == SessionStatus.RUNNING ||
         dashboard.activeFocus?.status == FocusState.ACTIVE
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(needsLiveClock) {
+    LaunchedEffect(
+        needsLiveClock,
+        dashboard.activeSession?.id,
+        dashboard.activeSession?.status,
+        dashboard.activeSession?.actualStartMillis,
+        dashboard.activeFocus?.id,
+        dashboard.activeFocus?.status
+    ) {
         if (needsLiveClock) {
             while (true) {
                 nowMillis = System.currentTimeMillis()
@@ -250,7 +257,7 @@ fun HomeScreen(
             }
         }
 
-        // ACTIVE FOCUS BANNER (TAP TO RE-OPEN FULL-SCREEN FOCUS MODE)
+        // ACTIVE FOCUS BANNER
         if (dashboard.activeFocus != null) {
             item {
                 val focus = dashboard.activeFocus
@@ -317,7 +324,7 @@ fun HomeScreen(
             )
         }
 
-        // 7. QUICK ACTIONS (ALL 6 WORKING)
+        // 7. QUICK ACTIONS
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(title = "Quick Actions")
@@ -373,7 +380,7 @@ fun HomeScreen(
             }
         }
 
-        // 5. AI DAILY RECOMMENDATION ("Your Next Best Action")
+        // 5. AI DAILY RECOMMENDATION
         item {
             val rec = dashboard.nextBestAction
             AmoledCard {
@@ -781,7 +788,11 @@ private fun CurrentOrNextSessionCard(
     onCreateFirstSchedule: () -> Unit
 ) {
     if (activeSession != null) {
-        val baseSec = activeSession.actualDurationMinutes * 60L
+        val baseSec = if (activeSession.actualDurationSeconds > 0L) {
+            activeSession.actualDurationSeconds
+        } else {
+            activeSession.actualDurationMinutes * 60L
+        }
         val runningDelta = if (activeSession.status == SessionStatus.RUNNING && activeSession.actualStartMillis != null) {
             ((nowMillis - activeSession.actualStartMillis).coerceAtLeast(0L)) / 1000L
         } else {
