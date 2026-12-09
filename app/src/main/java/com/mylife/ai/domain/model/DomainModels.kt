@@ -307,3 +307,50 @@ data class StudyVaultData(
     val mistakes: List<MistakeLogItem> = emptyList(),
     val revisionHistoryByTopic: Map<Long, List<TopicRevisionHistoryItem>> = emptyMap()
 )
+
+// --- PHASE 4: ADVANCED TIMETABLE & HYBRID MODE MODELS ---
+
+enum class ConflictSeverity {
+    WARNING,
+    BLOCKING
+}
+
+data class ScheduleConflict(
+    val type: String,
+    val message: String,
+    val severity: ConflictSeverity
+)
+
+data class SubTaskDraft(
+    val title: String,
+    val durationMinutes: Int,
+    val note: String = ""
+)
+
+data class SubTaskItemModel(
+    val id: Long,
+    val sessionId: Long,
+    val title: String,
+    val plannedStartMillis: Long,
+    val plannedEndMillis: Long,
+    val actualStartMillis: Long?,
+    val actualEndMillis: Long?,
+    val status: SessionStatus,
+    val note: String,
+    val orderIndex: Int
+)
+
+data class TimetableSessionModel(
+    val session: EnrichedSessionItem,
+    val dateKey: String,
+    val isHybridMode: Boolean,
+    val subTasks: List<SubTaskItemModel> = emptyList(),
+    val startDelayMinutes: Int? = null,
+    val finishVarianceMinutes: Int? = null
+) {
+    val completedSubTasksCount: Int
+        get() = subTasks.count { it.status == SessionStatus.COMPLETED }
+
+    val subTaskProgressFraction: Float
+        get() = if (subTasks.isEmpty()) 0f else completedSubTasksCount.toFloat() / subTasks.size.toFloat()
+}
