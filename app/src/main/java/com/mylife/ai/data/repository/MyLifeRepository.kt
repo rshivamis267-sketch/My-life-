@@ -123,6 +123,11 @@ class MyLifeRepository(
                     actualStartMillis = session.actualStartMillis,
                     actualEndMillis = session.actualEndMillis,
                     actualDurationMinutes = session.actualDurationMinutes,
+                    actualDurationSeconds = if (session.actualDurationSeconds > 0L) {
+                        session.actualDurationSeconds
+                    } else {
+                        session.actualDurationMinutes * 60L
+                    },
                     status = session.status,
                     notes = session.notes
                 )
@@ -385,12 +390,19 @@ class MyLifeRepository(
         val session = sessionDao.getSessionById(sessionId) ?: return
         if (session.status != SessionStatus.RUNNING) return
         val now = System.currentTimeMillis()
-        val elapsedSinceStartMinutes = session.actualStartMillis?.let { start ->
-            ((now - start).coerceAtLeast(0L) / 60_000L).toInt()
-        } ?: 0
+        val elapsedDeltaSec = session.actualStartMillis?.let { start ->
+            ((now - start).coerceAtLeast(0L)) / 1000L
+        } ?: 0L
+        val baseSec = if (session.actualDurationSeconds > 0L) {
+            session.actualDurationSeconds
+        } else {
+            session.actualDurationMinutes * 60L
+        }
+        val totalSec = baseSec + elapsedDeltaSec
         sessionDao.updateSession(
             session.copy(
-                actualDurationMinutes = session.actualDurationMinutes + elapsedSinceStartMinutes,
+                actualDurationSeconds = totalSec,
+                actualDurationMinutes = (totalSec / 60L).toInt(),
                 actualStartMillis = null,
                 status = SessionStatus.PAUSED,
                 updatedAt = now
@@ -413,17 +425,25 @@ class MyLifeRepository(
     suspend fun completeSession(sessionId: Long, partialMinutes: Int? = null) {
         val session = sessionDao.getSessionById(sessionId) ?: return
         val now = System.currentTimeMillis()
-        val runningBonus = if (session.status == SessionStatus.RUNNING && session.actualStartMillis != null) {
-            (((now - session.actualStartMillis).coerceAtLeast(0L) + 30_000L) / 60_000L).toInt()
+        val runningBonusSec = if (session.status == SessionStatus.RUNNING && session.actualStartMillis != null) {
+            ((now - session.actualStartMillis).coerceAtLeast(0L)) / 1000L
         } else {
-            0
+            0L
+        }
+        val baseSec = if (session.actualDurationSeconds > 0L) {
+            session.actualDurationSeconds
+        } else {
+            session.actualDurationMinutes * 60L
         }
 
-        val recordedMinutes = when {
-            partialMinutes != null -> partialMinutes.coerceAtLeast(0)
-            session.actualDurationMinutes + runningBonus > 0 -> session.actualDurationMinutes + runningBonus
-            else -> session.plannedDurationMinutes
+        val totalSec = if (partialMinutes != null) {
+            partialMinutes.coerceAtLeast(0) * 60L
+        } else {
+            val measured = baseSec + runningBonusSec
+            if (measured > 0L) measured else session.plannedDurationMinutes * 60L
         }
+
+        val recordedMinutes = ((totalSec + 30L) / 60L).toInt().coerceAtLeast(if (totalSec > 0L) 1 else 0)
 
         val finalStatus = if (partialMinutes != null) {
             SessionStatus.PARTIALLY_COMPLETED
@@ -435,6 +455,7 @@ class MyLifeRepository(
             session.copy(
                 actualEndMillis = now,
                 actualStartMillis = null,
+                actualDurationSeconds = totalSec,
                 actualDurationMinutes = recordedMinutes,
                 status = finalStatus,
                 updatedAt = now
