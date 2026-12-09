@@ -179,7 +179,8 @@ fun MyLifeApp(container: AppContainer) {
                 val vm: ProgressViewModel = viewModel(factory = viewModelFactory)
                 ProgressScreen(
                     viewModel = vm,
-                    onOpenSettings = { navController.navigate(AppRoutes.SETTINGS) }
+                    onOpenSettings = { navController.navigate(AppRoutes.SETTINGS) },
+                    onShowMessage = showMessage
                 )
             }
 
