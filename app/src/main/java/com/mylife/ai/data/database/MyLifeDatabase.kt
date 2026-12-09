@@ -14,7 +14,9 @@ import com.mylife.ai.data.database.dao.TrackingDao
 import com.mylife.ai.data.database.entity.ChapterEntity
 import com.mylife.ai.data.database.entity.DailyStatisticsEntity
 import com.mylife.ai.data.database.entity.FocusSessionEntity
+import com.mylife.ai.data.database.entity.MistakeLogEntity
 import com.mylife.ai.data.database.entity.RevisionTaskEntity
+import com.mylife.ai.data.database.entity.StudyNoteEntity
 import com.mylife.ai.data.database.entity.StudyPartEntity
 import com.mylife.ai.data.database.entity.StudySessionEntity
 import com.mylife.ai.data.database.entity.SubjectEntity
@@ -28,6 +30,8 @@ import com.mylife.ai.data.database.entity.UserSettingsEntity
         ChapterEntity::class,
         StudyPartEntity::class,
         TopicEntity::class,
+        StudyNoteEntity::class,
+        MistakeLogEntity::class,
         StudySessionEntity::class,
         SubTaskEntity::class,
         RevisionTaskEntity::class,
@@ -35,7 +39,7 @@ import com.mylife.ai.data.database.entity.UserSettingsEntity
         UserSettingsEntity::class,
         DailyStatisticsEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -61,6 +65,63 @@ abstract class MyLifeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE subjects ADD COLUMN examTags TEXT NOT NULL DEFAULT ''"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `study_notes` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `subjectId` INTEGER NOT NULL,
+                        `chapterId` INTEGER,
+                        `topicId` INTEGER NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`subjectId`) REFERENCES `subjects`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`chapterId`) REFERENCES `chapters`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL,
+                        FOREIGN KEY(`topicId`) REFERENCES `topics`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_study_notes_subjectId` ON `study_notes` (`subjectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_study_notes_chapterId` ON `study_notes` (`chapterId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_study_notes_topicId` ON `study_notes` (`topicId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_study_notes_category` ON `study_notes` (`category`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `weakness_mistakes` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `subjectId` INTEGER NOT NULL,
+                        `chapterId` INTEGER,
+                        `topicId` INTEGER,
+                        `mistakeType` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `correctExplanation` TEXT NOT NULL,
+                        `repetitionCount` INTEGER NOT NULL,
+                        `isResolved` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`subjectId`) REFERENCES `subjects`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`chapterId`) REFERENCES `chapters`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL,
+                        FOREIGN KEY(`topicId`) REFERENCES `topics`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_weakness_mistakes_subjectId` ON `weakness_mistakes` (`subjectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_weakness_mistakes_chapterId` ON `weakness_mistakes` (`chapterId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_weakness_mistakes_topicId` ON `weakness_mistakes` (`topicId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_weakness_mistakes_mistakeType` ON `weakness_mistakes` (`mistakeType`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_weakness_mistakes_isResolved` ON `weakness_mistakes` (`isResolved`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MyLifeDatabase? = null
 
@@ -71,7 +132,7 @@ abstract class MyLifeDatabase : RoomDatabase() {
                     MyLifeDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }
