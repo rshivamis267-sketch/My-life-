@@ -3,6 +3,8 @@ package com.mylife.ai.ui.screens.home
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,9 +42,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.mylife.ai.data.database.entity.FocusSessionEntity
 import com.mylife.ai.domain.model.EnrichedRevisionItem
 import com.mylife.ai.domain.model.EnrichedSessionItem
+import com.mylife.ai.domain.model.FocusState
 import com.mylife.ai.domain.model.SessionStatus
+import com.mylife.ai.focus.FocusTimerEngine
+import com.mylife.ai.ui.components.MetricTile
 import com.mylife.ai.ui.components.StatusPill
 import com.mylife.ai.ui.theme.PurpleAccent
 import com.mylife.ai.ui.theme.PurpleContainer
@@ -137,8 +143,7 @@ fun QuickAddSessionDialog(
                     OutlinedTextField(
                         value = hourText,
                         onValueChange = { raw ->
-                            val digits = raw.filter { it.isDigit() }.take(2)
-                            hourText = digits
+                            hourText = raw.filter { it.isDigit() }.take(2)
                             errorMessage = null
                         },
                         label = { Text("Hr (1-12)") },
@@ -151,8 +156,7 @@ fun QuickAddSessionDialog(
                     OutlinedTextField(
                         value = minuteText,
                         onValueChange = { raw ->
-                            val digits = raw.filter { it.isDigit() }.take(2)
-                            minuteText = digits
+                            minuteText = raw.filter { it.isDigit() }.take(2)
                             errorMessage = null
                         },
                         label = { Text("Min (00-59)") },
@@ -262,14 +266,10 @@ fun QuickAddSessionDialog(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent, contentColor = TextPrimary)
-            ) {
-                Text("Save Session")
-            }
+            ) { Text("Save Session") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
-            }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
         }
     )
 }
@@ -357,21 +357,14 @@ fun QuickAddTopicDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (topic.isBlank()) {
-                        showError = true
-                    } else {
-                        onConfirm(subject.trim(), chapter.trim(), topic.trim(), revisionOffset)
-                    }
+                    if (topic.isBlank()) showError = true
+                    else onConfirm(subject.trim(), chapter.trim(), topic.trim(), revisionOffset)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent, contentColor = TextPrimary)
-            ) {
-                Text("Save Topic")
-            }
+            ) { Text("Save Topic") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
-            }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
         }
     )
 }
@@ -410,14 +403,10 @@ fun SessionDetailDialog(
                         onDelete()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StatusError, contentColor = TextPrimary)
-                ) {
-                    Text("Delete")
-                }
+                ) { Text("Delete") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text("Cancel", color = TextSecondary)
-                }
+                TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = TextSecondary) }
             }
         )
         return
@@ -518,14 +507,10 @@ fun SessionDetailDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = PurpleAccent)
-            }
+            TextButton(onClick = onDismiss) { Text("Close", color = PurpleAccent) }
         },
         dismissButton = {
-            TextButton(onClick = { confirmDelete = true }) {
-                Text("Delete", color = StatusError)
-            }
+            TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = StatusError) }
         }
     )
 }
@@ -554,9 +539,7 @@ fun RevisionQueueDialog(
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent, contentColor = TextPrimary),
                         shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("+ Add Revision Topic (Due Today)")
-                    }
+                    ) { Text("+ Add Revision Topic (Due Today)") }
                 } else {
                     LazyColumn(
                         modifier = Modifier.heightIn(max = 300.dp),
@@ -613,16 +596,12 @@ fun RevisionQueueDialog(
                     OutlinedButton(
                         onClick = onAddRevisionTopic,
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("+ Add Another Revision Topic", color = PurpleAccent)
-                    }
+                    ) { Text("+ Add Another Revision Topic", color = PurpleAccent) }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = PurpleAccent)
-            }
+            TextButton(onClick = onDismiss) { Text("Close", color = PurpleAccent) }
         }
     )
 }
@@ -647,15 +626,9 @@ fun NotificationCenterDialog(
                     text = if (remindersEnabled) "5-Min Pre-Session Reminders: ON" else "Reminders: OFF",
                     accentColor = if (remindersEnabled) StatusSuccess else StatusWarning
                 )
-                if (activeFocusTitle != null) {
-                    AlertItemRow("Focus Mode Active", activeFocusTitle)
-                }
-                if (overdueRevisions > 0) {
-                    AlertItemRow("Overdue Revisions", "$overdueRevisions topic(s) past due date")
-                }
-                if (dueTodayRevisions > 0) {
-                    AlertItemRow("Revisions Due Today", "$dueTodayRevisions topic(s) scheduled today")
-                }
+                if (activeFocusTitle != null) AlertItemRow("Focus Mode Active", activeFocusTitle)
+                if (overdueRevisions > 0) AlertItemRow("Overdue Revisions", "$overdueRevisions topic(s) past due date")
+                if (dueTodayRevisions > 0) AlertItemRow("Revisions Due Today", "$dueTodayRevisions topic(s) scheduled today")
                 if (upcomingSessionTitle != null) {
                     AlertItemRow(
                         "Next Study Block",
@@ -672,43 +645,86 @@ fun NotificationCenterDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = PurpleAccent)
-            }
+            TextButton(onClick = onDismiss) { Text("Close", color = PurpleAccent) }
         }
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FocusSetupDialog(
     defaultTitle: String,
-    onLaunchFocus: (title: String, objective: String, durationMinutes: Int, pinScreen: Boolean) -> Unit,
+    subjectNames: List<String>,
+    focusHistoryCount: Int,
+    defaultSilenceAlerts: Boolean,
+    onOpenHistory: () -> Unit,
+    onLaunchFocus: (title: String, encodedObjective: String, durationMinutes: Int, pinScreen: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var focusTitle by remember(defaultTitle) { mutableStateOf(defaultTitle) }
+    var selectedSubject by remember { mutableStateOf("") }
+    var chapterOrTopic by remember(defaultTitle) { mutableStateOf(defaultTitle) }
     var objective by remember { mutableStateOf("Stay 100% focused without phone distractions") }
     var durationText by remember { mutableStateOf("45") }
+    var breakIntervalMin by remember { mutableIntStateOf(25) }
+    var interruptionPolicy by remember { mutableStateOf("Emergency Only") }
+    var silenceAlerts by remember(defaultSilenceAlerts) { mutableStateOf(defaultSilenceAlerts) }
+    var hideTopicOnLockScreen by remember { mutableStateOf(false) }
     var pinScreenLock by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val parsedDuration = durationText.toIntOrNull()
+    val composedTitle = buildString {
+        if (selectedSubject.isNotBlank()) {
+            append(selectedSubject.trim())
+            if (chapterOrTopic.isNotBlank()) append(": ")
+        }
+        append(chapterOrTopic.trim())
+    }.trim()
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SurfacePrimary,
-        title = { Text("Launch Full-Screen Focus Mode", color = TextPrimary) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Configure Focus Mode", color = TextPrimary)
+                TextButton(onClick = onOpenHistory) {
+                    Text("History ($focusHistoryCount)", color = PurpleAccent, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (subjectNames.isNotEmpty()) {
+                    Text("Quick Subject Picker", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        subjectNames.take(8).forEach { sub ->
+                            FilterChip(
+                                selected = selectedSubject == sub,
+                                onClick = { selectedSubject = if (selectedSubject == sub) "" else sub },
+                                label = { Text(sub, style = MaterialTheme.typography.labelSmall) },
+                                colors = chipColors()
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
-                    value = focusTitle,
+                    value = chapterOrTopic,
                     onValueChange = {
-                        focusTitle = it
+                        chapterOrTopic = it
                         errorMsg = null
                     },
-                    label = { Text("Subject / Topic *") },
+                    label = { Text("Chapter / Topic *") },
                     singleLine = true,
                     colors = dialogFieldColors(),
                     modifier = Modifier.fillMaxWidth()
@@ -743,23 +759,78 @@ fun FocusSetupDialog(
                         )
                     }
                 }
+
+                Text("Break Preference", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("25m" to 25, "50m" to 50, "Off" to 0).forEach { (label, mins) ->
+                        FilterChip(
+                            selected = breakIntervalMin == mins,
+                            onClick = { breakIntervalMin = mins },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            colors = chipColors()
+                        )
+                    }
+                }
+
+                Text("Allowed Interruptions", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Emergency Only", "Calls Only", "None").forEach { policy ->
+                        FilterChip(
+                            selected = interruptionPolicy == policy,
+                            onClick = { interruptionPolicy = policy },
+                            label = { Text(policy, style = MaterialTheme.typography.labelSmall) },
+                            colors = chipColors()
+                        )
+                    }
+                }
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
                         checked = pinScreenLock,
                         onCheckedChange = { pinScreenLock = it },
                         colors = CheckboxDefaults.colors(checkedColor = PurpleAccent)
                     )
-                    Text(
-                        text = "Lock screen to Focus Mode (Android Screen Pinning)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary
-                    )
+                    Text("Mode A: Pin Screen Lock during Focus", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                 }
-                Text(
-                    text = "Even after you lock your phone, full Focus Mode details & live countdown stay visible on the lock screen without unlocking.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = StatusSuccess
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = silenceAlerts,
+                        onCheckedChange = { silenceAlerts = it },
+                        colors = CheckboxDefaults.colors(checkedColor = PurpleAccent)
+                    )
+                    Text("Silence non-essential alerts during session", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = hideTopicOnLockScreen,
+                        onCheckedChange = { hideTopicOnLockScreen = it },
+                        colors = CheckboxDefaults.colors(checkedColor = PurpleAccent)
+                    )
+                    Text("Hide private topic name on lock-screen alert", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                }
+
+                // PRE-START SESSION SUMMARY CARD
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SurfaceSecondary,
+                    border = BorderStroke(1.dp, PurpleAccent.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Pre-Start Summary", style = MaterialTheme.typography.labelLarge, color = PurpleAccent)
+                        Text(
+                            text = "Focus: ${composedTitle.ifBlank { "Untitled" }} • ${parsedDuration?.let { DateTimeUtils.formatMinutes(it) } ?: "--"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Break: ${if (breakIntervalMin > 0) "Every ${breakIntervalMin}m" else "Off"} • Interruptions: $interruptionPolicy • Lock: ${if (pinScreenLock) "Pinned" else "App Lock"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
                 if (errorMsg != null) {
                     Text(errorMsg!!, style = MaterialTheme.typography.labelSmall, color = StatusError)
                 }
@@ -770,20 +841,111 @@ fun FocusSetupDialog(
                 onClick = {
                     val d = durationText.toIntOrNull()
                     when {
-                        focusTitle.isBlank() -> errorMsg = "Enter a focus subject or topic."
+                        composedTitle.isBlank() -> errorMsg = "Enter a subject or topic."
                         d == null || d !in 5..360 -> errorMsg = "Duration must be between 5 and 360 minutes."
-                        else -> onLaunchFocus(focusTitle.trim(), objective.trim(), d, pinScreenLock)
+                        else -> {
+                            val encodedObj = FocusTimerEngine.encodeSessionObjective(
+                                userObjective = objective,
+                                breakIntervalMinutes = breakIntervalMin,
+                                interruptionPolicy = if (silenceAlerts) "$interruptionPolicy (Silenced)" else interruptionPolicy,
+                                hideDetailsOnLockScreen = hideTopicOnLockScreen
+                            )
+                            onLaunchFocus(composedTitle, encodedObj, d, pinScreenLock)
+                        }
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent, contentColor = TextPrimary)
-            ) {
-                Text("Start Full-Screen Focus")
-            }
+            ) { Text("Start Full-Screen Focus") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
+            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
+        }
+    )
+}
+
+@Composable
+fun FocusHistoryDialog(
+    history: List<FocusSessionEntity>,
+    onDismiss: () -> Unit
+) {
+    val totalActiveMinutes = (history.sumOf { it.activeDurationSeconds } / 60L).toInt()
+    val completedCount = history.count { it.status == FocusState.COMPLETED }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfacePrimary,
+        title = { Text("Focus Session History (${history.size})", color = TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MetricTile("Total Active", DateTimeUtils.formatMinutes(totalActiveMinutes), Modifier.weight(1f), PurpleAccent)
+                    MetricTile("Completed", "$completedCount / ${history.size}", Modifier.weight(1f), StatusSuccess)
+                }
+
+                if (history.isEmpty()) {
+                    Text(
+                        "No past Focus Mode sessions recorded yet. Start a focus block to build your real focus history.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 300.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(history, key = { it.id }) { item ->
+                            val planned = item.plannedDurationSeconds.coerceAtLeast(1L)
+                            val pct = ((item.activeDurationSeconds.toFloat() / planned.toFloat()) * 100f).toInt().coerceIn(0, 100)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = SurfaceSecondary,
+                                border = BorderStroke(1.dp, SurfaceBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = item.title,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StatusPill(
+                                            text = item.status.name.replace("_", " "),
+                                            accentColor = if (item.status == FocusState.COMPLETED) StatusSuccess else StatusWarning
+                                        )
+                                    }
+                                    Text(
+                                        text = "${DateTimeUtils.formatShortDate(item.createdAt)} • Active ${DateTimeUtils.formatDurationSeconds(item.activeDurationSeconds)} / ${DateTimeUtils.formatDurationSeconds(planned)} ($pct%)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PurpleAccent
+                                    )
+                                    Text(
+                                        text = "Paused: ${DateTimeUtils.formatDurationSeconds(item.pausedDurationSeconds)}" +
+                                            (item.exitReason?.let { " • $it" } ?: ""),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = PurpleAccent) }
         }
     )
 }
