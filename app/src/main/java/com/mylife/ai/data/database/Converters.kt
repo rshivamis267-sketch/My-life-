@@ -3,6 +3,8 @@ package com.mylife.ai.data.database
 import androidx.room.TypeConverter
 import com.mylife.ai.domain.model.ElasticityType
 import com.mylife.ai.domain.model.FocusState
+import com.mylife.ai.domain.model.MistakeType
+import com.mylife.ai.domain.model.NoteCategory
 import com.mylife.ai.domain.model.RecallRating
 import com.mylife.ai.domain.model.SessionStatus
 import com.mylife.ai.domain.model.TaskType
@@ -43,4 +45,18 @@ class Converters {
     @TypeConverter
     fun toFocusState(value: String): FocusState =
         runCatching { FocusState.valueOf(value) }.getOrDefault(FocusState.ACTIVE)
+
+    @TypeConverter
+    fun fromNoteCategory(value: NoteCategory): String = value.name
+
+    @TypeConverter
+    fun toNoteCategory(value: String): NoteCategory =
+        runCatching { NoteCategory.valueOf(value) }.getOrDefault(NoteCategory.GENERAL_NOTE)
+
+    @TypeConverter
+    fun fromMistakeType(value: MistakeType): String = value.name
+
+    @TypeConverter
+    fun toMistakeType(value: String): MistakeType =
+        runCatching { MistakeType.valueOf(value) }.getOrDefault(MistakeType.CONCEPTUAL_ERROR)
 }
