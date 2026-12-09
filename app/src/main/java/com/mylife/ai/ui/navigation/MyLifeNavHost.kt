@@ -30,6 +30,7 @@ import com.mylife.ai.data.local.AppContainer
 import com.mylife.ai.ui.screens.home.HomeScreen
 import com.mylife.ai.ui.screens.home.HomeViewModel
 import com.mylife.ai.ui.screens.mentor.AiMentorScreen
+import com.mylife.ai.ui.screens.mentor.AiMentorViewModel
 import com.mylife.ai.ui.screens.progress.ProgressScreen
 import com.mylife.ai.ui.screens.progress.ProgressViewModel
 import com.mylife.ai.ui.screens.settings.SettingsScreen
@@ -51,7 +52,7 @@ fun MyLifeApp(container: AppContainer) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    val viewModelFactory = remember(container) { MyLifeViewModelFactory(container.repository) }
+    val viewModelFactory = remember(container) { MyLifeViewModelFactory(container) }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
@@ -163,10 +164,11 @@ fun MyLifeApp(container: AppContainer) {
             }
 
             composable(TopLevelDestination.MENTOR.route) {
-                val homeVm: HomeViewModel = viewModel(factory = viewModelFactory)
+                val vm: AiMentorViewModel = viewModel(factory = viewModelFactory)
                 AiMentorScreen(
-                    homeViewModel = homeVm,
-                    onOpenSettings = { navController.navigate(AppRoutes.SETTINGS) }
+                    viewModel = vm,
+                    onOpenSettings = { navController.navigate(AppRoutes.SETTINGS) },
+                    onShowMessage = showMessage
                 )
             }
 
