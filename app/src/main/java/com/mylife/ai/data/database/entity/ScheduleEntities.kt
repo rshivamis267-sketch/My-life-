@@ -36,7 +36,8 @@ import com.mylife.ai.domain.model.TaskType
         Index(value = ["plannedStartMillis"]),
         Index(value = ["subjectId"]),
         Index(value = ["chapterId"]),
-        Index(value = ["topicId"])
+        Index(value = ["topicId"]),
+        Index(value = ["isDefaultTemplate"])
     ]
 )
 data class StudySessionEntity(
@@ -58,6 +59,8 @@ data class StudySessionEntity(
     val actualDurationSeconds: Long = 0L,
     val status: SessionStatus = SessionStatus.UPCOMING,
     val isHybridMode: Boolean = false,
+    val isDefaultTemplate: Boolean = false,
+    val myTimeNote: String = "",
     val notes: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
@@ -91,4 +94,20 @@ data class SubTaskEntity(
     val orderIndex: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "time_bank_entries",
+    indices = [
+        Index(value = ["dateKey"]),
+        Index(value = ["createdAt"])
+    ]
+)
+data class TimeBankEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val dateKey: String,
+    val minutesDelta: Int, // +ve = saved/deposit, -ve = used/withdraw
+    val reason: String,
+    val sessionId: Long? = null,
+    val createdAt: Long = System.currentTimeMillis()
 )
